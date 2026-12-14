@@ -17,6 +17,8 @@ by Squirr
 
 The compatibility layer and some in-game features are experimental. A supported local game installation is required.
 
+The prebuilt Windows executable is available in [ValProject-Launcher](https://github.com/ValProject/ValProject-Launcher). Place it beside an existing ValProject `runtime` directory. It does not include the runtime or the game.
+
 ## Build
 
 See [BUILDING.md](BUILDING.md) for prerequisites, component builds and tests.
