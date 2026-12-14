@@ -1,0 +1,37 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ValProject",
+  "version": "2.12.0",
+  "identifier": "com.squir.valproject",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "ValProject · by Squirr",
+        "width": 1040,
+        "height": 680,
+        "minWidth": 980,
+        "minHeight": 640,
+        "decorations": false,
+        "center": true,
+        "resizable": true,
+        "backgroundColor": "#101014"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ipc: http://ipc.localhost; script-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "icons/valproject.ico"
+    ]
+  }
+}

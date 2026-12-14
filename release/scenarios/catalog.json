@@ -1,0 +1,74 @@
+[
+  {
+    "id": "new",
+    "label": "Nouvelle partie moddée",
+    "progress": 0,
+    "file": "",
+    "sha256": "",
+    "note": "Progression vierge, sans sauvegarde prédéfinie."
+  },
+  {
+    "id": "unlock-all",
+    "label": "Unlock All",
+    "progress": 100,
+    "file": "unlock-all.zip",
+    "sha256": "941e324226a5970b226d88a5f2da5418ea8a4c08a159d8e71011fd6bdff132c2",
+    "unlockAll": true,
+    "experimental": true,
+    "note": "Histoire principale terminée · complétion réglée à 100 % · arsenal et finitions compatibles pour Lucia et Jason. Certaines activités secondaires peuvent rester disponibles."
+  },
+  {
+    "id": "gone-fishing",
+    "label": "Gone Fishing",
+    "progress": 2.97,
+    "file": "gone-fishing.zip",
+    "sha256": "99a5690d3512a3497bdf0e9d0c1c9ba484bb406734baac22a76b23d2d9ae3ba2",
+    "note": "Point de reprise de la sauvegarde ; ce nom ne garantit pas le début de la mission.",
+    "source": "early-story.zip"
+  },
+  {
+    "id": "unwanted-attention",
+    "label": "Unwanted Attention",
+    "progress": 5.94,
+    "file": "unwanted-attention.zip",
+    "sha256": "d7c2731394e15d48a1330af0134179946deb5501efdc6d2416ce7ebfe010d2dd",
+    "note": "Point de reprise de la sauvegarde ; ce nom ne garantit pas le début de la mission.",
+    "source": "early-story-2.zip"
+  },
+  {
+    "id": "company-cars",
+    "label": "Company Cars",
+    "progress": 67.32,
+    "file": "company-cars.zip",
+    "sha256": "137985c8c4614a510acc5d0e1fb55711131b2b6c7719a806b30419431cc4b6ed",
+    "note": "Point de reprise de la sauvegarde ; ce nom ne garantit pas le début de la mission.",
+    "source": "progress-100.zip"
+  },
+  {
+    "id": "real-estate",
+    "label": "South Leonida Real Estate",
+    "progress": 72.27,
+    "file": "real-estate.zip",
+    "sha256": "ad309dca2d70d1403d2db63583ff70a2162d4e57115a4aee27a575905fe73493",
+    "note": "Point de reprise de la sauvegarde ; ce nom ne garantit pas le début de la mission.",
+    "source": "progress-100.zip"
+  },
+  {
+    "id": "end-of-road",
+    "label": "(Autosave) The End of the Road",
+    "progress": 65.55,
+    "file": "end-of-road.zip",
+    "sha256": "4e7c9f579b2d38ba846029ebfe910e7231630c06cabd8e5da2fc73562827301a",
+    "note": "Point de reprise de la sauvegarde ; ce nom ne garantit pas le début de la mission.",
+    "source": "progress-100.zip"
+  },
+  {
+    "id": "progress-70",
+    "label": "Imported save",
+    "progress": 70.29,
+    "file": "progress-70.zip",
+    "sha256": "3780e29854f57b5b2ff7cdb4bd3b2f27ab256e5665f49ca4d09199ed03af971f",
+    "note": "Point de reprise de la sauvegarde ; ce nom ne garantit pas le début de la mission.",
+    "source": "progress-70.zip"
+  }
+]

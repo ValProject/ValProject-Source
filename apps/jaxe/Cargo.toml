@@ -1,0 +1,40 @@
+[package]
+name = "jaxe"
+description = "Command-line front end: inspect, census, convert, run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jaxe-coop.workspace = true
+jaxe-coop-shell.workspace = true
+jaxe-core.workspace = true
+jaxe-pe.workspace = true
+jaxe-loader.workspace = true
+jaxe-hle.workspace = true
+jaxe-shader = { workspace = true, features = ["host"] }
+jaxe-game.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+memchr.workspace = true
+clap.workspace = true
+walkdir.workspace = true
+jaxe-tracy.workspace = true
+tracing.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+
+[features]
+diagnostics = [
+    "jaxe-core/diagnostics",
+    "jaxe-hle/diagnostics",
+    "jaxe-loader/diagnostics",
+    "jaxe-shader/diagnostics",
+]
+tracy = ["jaxe-tracy/tracy"]
+aftermath = ["jaxe-hle/aftermath"]
+bench = ["jaxe-hle/bench"]
+
+[lints]
+workspace = true

@@ -1,0 +1,5 @@
+ValProject and ValMod branding: by Squirr.
+The GTA VI logo belongs to Rockstar Games / Take-Two Interactive.
+Reference: https://commons.wikimedia.org/wiki/File:Grand_Theft_Auto_VI_logo.svg
+The game logo and third-party trademarks are not covered by the code license.
+This project is not affiliated with or endorsed by Rockstar Games or Take-Two Interactive.

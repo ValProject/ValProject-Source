@@ -1,0 +1,4 @@
+Based on Save Garage by NotHGM (https://github.com/NotHGM/save-garage)
+Upstream commit: 4232e85db6fc4a2ecd35e8611f61f68902dd7c8b
+Modified integration: ValProject preset generator; not the official Save Garage application.
+No keys or user save data included in this source directory.

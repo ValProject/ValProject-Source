@@ -1,0 +1,7 @@
+if(VISE_BUILD_HOSTS OR BUILD_TESTING)
+    enable_testing()
+endif()
+if(WIN32)
+    add_subdirectory(xinput1_4)
+endif()
+add_subdirectory(linux_preload)

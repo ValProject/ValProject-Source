@@ -1,0 +1,1520 @@
+[
+  {
+    "default": "Profile",
+    "label": "Profil console",
+    "description": "Series X, Series S ou profil PC.",
+    "key": "Console",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "★ Ultra PC",
+        "label": "Ultra PC"
+      },
+      {
+        "value": "Series X",
+        "label": "Series X"
+      },
+      {
+        "value": "Series S",
+        "label": "Series S"
+      }
+    ],
+    "page": "graphics",
+    "benchmarkGroup": "image"
+  },
+  {
+    "default": "Profile",
+    "label": "Résolution",
+    "description": "Du profil conserve la résolution du profil actif.",
+    "key": "Resolution",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Monitor",
+        "label": "Écran"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "4K",
+        "label": "4K"
+      },
+      {
+        "value": "1440p",
+        "label": "1440p"
+      },
+      {
+        "value": "1080p",
+        "label": "1080p"
+      },
+      {
+        "value": "936p",
+        "label": "936p"
+      },
+      {
+        "value": "720p",
+        "label": "720p"
+      }
+    ],
+    "page": "graphics",
+    "benchmarkGroup": "image"
+  },
+  {
+    "default": "Profile",
+    "label": "Mise à lʼéchelle",
+    "description": "FSR, XeSS ou rendu natif.",
+    "key": "Upscaler",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "FSR",
+        "label": "FSR"
+      },
+      {
+        "value": "XeSS",
+        "label": "XeSS"
+      },
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      }
+    ],
+    "page": "graphics",
+    "benchmarkGroup": "image"
+  },
+  {
+    "default": "Auto",
+    "label": "Version FSR",
+    "description": "Auto sélectionne la version adaptée au GPU.",
+    "key": "FsrVersion",
+    "options": [
+      {
+        "value": "Auto",
+        "label": "Automatique"
+      },
+      {
+        "value": "4.1 (FSR 4)",
+        "label": "4.1 (FSR 4)"
+      },
+      {
+        "value": "3.1 (FSR 3)",
+        "label": "3.1 (FSR 3)"
+      }
+    ],
+    "page": "graphics",
+    "benchmarkGroup": "image"
+  },
+  {
+    "default": "Profile",
+    "label": "Qualité de lʼupscaler",
+    "description": "Native privilégie la netteté ; Performance réduit le coût du rendu.",
+    "key": "UpscaleQuality",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Native",
+        "label": "Native"
+      },
+      {
+        "value": "Ultra Quality",
+        "label": "Ultra Quality"
+      },
+      {
+        "value": "Quality",
+        "label": "Quality"
+      },
+      {
+        "value": "Balanced",
+        "label": "Balanced"
+      },
+      {
+        "value": "Performance",
+        "label": "Performance"
+      },
+      {
+        "value": "Ultra Performance",
+        "label": "Ultra Performance"
+      }
+    ],
+    "page": "graphics",
+    "benchmarkGroup": "image"
+  },
+  {
+    "default": "Off",
+    "label": "Écran ultralarge",
+    "description": "Formats 21:9 et 32:9.",
+    "key": "Ultrawide",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "Auto (this monitor)",
+        "label": "Auto (this monitor)"
+      },
+      {
+        "value": "2560x1080 (21:9)",
+        "label": "2560x1080 (21:9)"
+      },
+      {
+        "value": "3440x1440 (21:9)",
+        "label": "3440x1440 (21:9)"
+      },
+      {
+        "value": "3840x1600 (21:9)",
+        "label": "3840x1600 (21:9)"
+      },
+      {
+        "value": "5120x2160 (21:9)",
+        "label": "5120x2160 (21:9)"
+      },
+      {
+        "value": "3840x1080 (32:9)",
+        "label": "3840x1080 (32:9)"
+      },
+      {
+        "value": "5120x1440 (32:9)",
+        "label": "5120x1440 (32:9)"
+      }
+    ],
+    "page": "graphics",
+    "benchmarkGroup": "image"
+  },
+  {
+    "default": "Profile",
+    "label": "Limite dʼimages par seconde",
+    "description": "Fréquence cible du moteur.",
+    "key": "FrameRate",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "30",
+        "label": "30"
+      },
+      {
+        "value": "40",
+        "label": "40"
+      },
+      {
+        "value": "45",
+        "label": "45"
+      },
+      {
+        "value": "60",
+        "label": "60"
+      },
+      {
+        "value": "70",
+        "label": "70"
+      },
+      {
+        "value": "75",
+        "label": "75"
+      },
+      {
+        "value": "90",
+        "label": "90"
+      },
+      {
+        "value": "120",
+        "label": "120"
+      },
+      {
+        "value": "240",
+        "label": "240"
+      },
+      {
+        "value": "Uncapped",
+        "label": "Illimitée"
+      },
+      {
+        "value": "30 game, 60 shown",
+        "label": "30 game, 60 shown"
+      }
+    ],
+    "page": "graphics",
+    "benchmarkGroup": "image"
+  },
+  {
+    "default": "Off",
+    "label": "Génération dʼimages",
+    "description": "Les options OptiScaler demandent ses composants.",
+    "key": "FrameGen",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "FSR 2x",
+        "label": "FSR 2x"
+      },
+      {
+        "value": "XeSS 2x",
+        "label": "XeSS 2x"
+      },
+      {
+        "value": "XeSS 3x",
+        "label": "XeSS 3x"
+      },
+      {
+        "value": "XeSS 4x",
+        "label": "XeSS 4x"
+      },
+      {
+        "value": "XeSS 3x (OptiScaler)",
+        "label": "XeSS 3x (OptiScaler)"
+      },
+      {
+        "value": "XeSS 4x (OptiScaler)",
+        "label": "XeSS 4x (OptiScaler)"
+      },
+      {
+        "value": "ANR 2x (OptiScaler)",
+        "label": "ANR 2x (OptiScaler)"
+      },
+      {
+        "value": "ANR 3x (OptiScaler)",
+        "label": "ANR 3x (OptiScaler)"
+      },
+      {
+        "value": "ANR 4x (OptiScaler)",
+        "label": "ANR 4x (OptiScaler)"
+      }
+    ],
+    "page": "graphics",
+    "benchmarkGroup": "image"
+  },
+  {
+    "default": "Off",
+    "label": "AMD Anti-Lag 2",
+    "description": "Réduction de latence sur matériel compatible.",
+    "key": "AntiLag",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "On",
+        "label": "Activé"
+      }
+    ],
+    "page": "graphics",
+    "benchmarkGroup": "image"
+  },
+  {
+    "default": "Off",
+    "label": "HDR",
+    "description": "Nécessite un écran et une configuration HDR compatibles.",
+    "key": "Hdr",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "On",
+        "label": "Activé"
+      }
+    ],
+    "page": "graphics",
+    "benchmarkGroup": "image"
+  },
+  {
+    "default": "Auto",
+    "label": "Mémoire de streaming",
+    "description": "Budget mémoire réservé au chargement du monde.",
+    "key": "StreamBudget",
+    "options": [
+      {
+        "value": "Auto",
+        "label": "Automatique"
+      },
+      {
+        "value": "1600 MB",
+        "label": "1600 MB"
+      },
+      {
+        "value": "1700 MB",
+        "label": "1700 MB"
+      },
+      {
+        "value": "1800 MB",
+        "label": "1800 MB"
+      },
+      {
+        "value": "1900 MB",
+        "label": "1900 MB"
+      },
+      {
+        "value": "2000 MB",
+        "label": "2000 MB"
+      },
+      {
+        "value": "2100 MB",
+        "label": "2100 MB"
+      },
+      {
+        "value": "2200 MB",
+        "label": "2200 MB"
+      },
+      {
+        "value": "2300 MB",
+        "label": "2300 MB"
+      },
+      {
+        "value": "2400 MB",
+        "label": "2400 MB"
+      },
+      {
+        "value": "2500 MB",
+        "label": "2500 MB"
+      },
+      {
+        "value": "2600 MB",
+        "label": "2600 MB"
+      },
+      {
+        "value": "2700 MB",
+        "label": "2700 MB"
+      },
+      {
+        "value": "2800 MB",
+        "label": "2800 MB"
+      },
+      {
+        "value": "2900 MB",
+        "label": "2900 MB"
+      },
+      {
+        "value": "3000 MB",
+        "label": "3000 MB"
+      },
+      {
+        "value": "3100 MB",
+        "label": "3100 MB"
+      },
+      {
+        "value": "3200 MB",
+        "label": "3200 MB"
+      },
+      {
+        "value": "3300 MB",
+        "label": "3300 MB"
+      },
+      {
+        "value": "3400 MB",
+        "label": "3400 MB"
+      },
+      {
+        "value": "3500 MB",
+        "label": "3500 MB"
+      },
+      {
+        "value": "3600 MB",
+        "label": "3600 MB"
+      },
+      {
+        "value": "3700 MB",
+        "label": "3700 MB"
+      },
+      {
+        "value": "3800 MB",
+        "label": "3800 MB"
+      },
+      {
+        "value": "3900 MB",
+        "label": "3900 MB"
+      },
+      {
+        "value": "4000 MB",
+        "label": "4000 MB"
+      },
+      {
+        "value": "4100 MB",
+        "label": "4100 MB"
+      },
+      {
+        "value": "4200 MB",
+        "label": "4200 MB"
+      },
+      {
+        "value": "4300 MB",
+        "label": "4300 MB"
+      },
+      {
+        "value": "4400 MB",
+        "label": "4400 MB"
+      },
+      {
+        "value": "4500 MB",
+        "label": "4500 MB"
+      },
+      {
+        "value": "4600 MB",
+        "label": "4600 MB"
+      },
+      {
+        "value": "4700 MB",
+        "label": "4700 MB"
+      },
+      {
+        "value": "4800 MB",
+        "label": "4800 MB"
+      },
+      {
+        "value": "4900 MB",
+        "label": "4900 MB"
+      },
+      {
+        "value": "5000 MB",
+        "label": "5000 MB"
+      },
+      {
+        "value": "5100 MB",
+        "label": "5100 MB"
+      },
+      {
+        "value": "5200 MB",
+        "label": "5200 MB"
+      },
+      {
+        "value": "5300 MB",
+        "label": "5300 MB"
+      },
+      {
+        "value": "5400 MB",
+        "label": "5400 MB"
+      },
+      {
+        "value": "5500 MB",
+        "label": "5500 MB"
+      },
+      {
+        "value": "5600 MB",
+        "label": "5600 MB"
+      },
+      {
+        "value": "5700 MB",
+        "label": "5700 MB"
+      },
+      {
+        "value": "5800 MB",
+        "label": "5800 MB"
+      },
+      {
+        "value": "5900 MB",
+        "label": "5900 MB"
+      },
+      {
+        "value": "6000 MB",
+        "label": "6000 MB"
+      },
+      {
+        "value": "Game's own (6236 MB)",
+        "label": "Game's own (6236 MB)"
+      }
+    ],
+    "page": "graphics",
+    "benchmarkGroup": "system"
+  },
+  {
+    "default": "Auto",
+    "label": "Correctif de crash AMD",
+    "description": "Auto applique les réglages prévus pour le GPU détecté.",
+    "key": "CrashFix",
+    "options": [
+      {
+        "value": "Auto",
+        "label": "Automatique"
+      },
+      {
+        "value": "On (all AMD cards)",
+        "label": "On (all AMD cards)"
+      },
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      }
+    ],
+    "page": "graphics",
+    "benchmarkGroup": "image"
+  },
+  {
+    "default": "Profile",
+    "label": "Textures",
+    "description": "Niveau de détail des textures.",
+    "key": "D_texture_detail",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "★ full",
+        "label": "Complètes"
+      },
+      {
+        "value": "1 level down",
+        "label": "Réduction ×1"
+      },
+      {
+        "value": "2 levels down",
+        "label": "Réduction ×2"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "world"
+  },
+  {
+    "default": "Profile",
+    "label": "Streaming des textures",
+    "description": "Qualité des textures chargées à distance.",
+    "key": "D_texture_streaming_quality",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "low",
+        "label": "Faible"
+      },
+      {
+        "value": "medium",
+        "label": "Moyenne"
+      },
+      {
+        "value": "high",
+        "label": "Élevée"
+      },
+      {
+        "value": "★ ultra",
+        "label": "Ultra"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "world"
+  },
+  {
+    "default": "Profile",
+    "label": "Distance dʼaffichage",
+    "description": "Détail du monde et des objets éloignés.",
+    "key": "D_lod_scale",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "0.5",
+        "label": "0.5"
+      },
+      {
+        "value": "0.75",
+        "label": "0.75"
+      },
+      {
+        "value": "1",
+        "label": "1"
+      },
+      {
+        "value": "★ 1.5",
+        "label": "1.5"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "world"
+  },
+  {
+    "default": "Profile",
+    "label": "Végétation",
+    "description": "Distance de détail de lʼherbe.",
+    "key": "D_grass_lod",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "0.25",
+        "label": "0.25"
+      },
+      {
+        "value": "0.5",
+        "label": "0.5"
+      },
+      {
+        "value": "1",
+        "label": "1"
+      },
+      {
+        "value": "★ 1.5",
+        "label": "1.5"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "world"
+  },
+  {
+    "default": "Profile",
+    "label": "Petits objets",
+    "description": "Seuil de visibilité des petits éléments.",
+    "key": "D_small_cull_threshold",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "★ 0",
+        "label": "0"
+      },
+      {
+        "value": "1",
+        "label": "1"
+      },
+      {
+        "value": "2",
+        "label": "2"
+      },
+      {
+        "value": "4",
+        "label": "4"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "world"
+  },
+  {
+    "default": "Profile",
+    "label": "Ombres",
+    "description": "Qualité des ombres directionnelles.",
+    "key": "D_directional_shadow_quality",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "low",
+        "label": "Faible"
+      },
+      {
+        "value": "medium",
+        "label": "Moyenne"
+      },
+      {
+        "value": "high",
+        "label": "Élevée"
+      },
+      {
+        "value": "★ ultra",
+        "label": "Ultra"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "world"
+  },
+  {
+    "default": "Profile",
+    "label": "Reflets",
+    "description": "Qualité des réflexions.",
+    "key": "D_reflection_quality",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "low",
+        "label": "Faible"
+      },
+      {
+        "value": "medium",
+        "label": "Moyenne"
+      },
+      {
+        "value": "high",
+        "label": "Élevée"
+      },
+      {
+        "value": "★ ultra",
+        "label": "Ultra"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "world"
+  },
+  {
+    "default": "Profile",
+    "label": "Éclairage global",
+    "description": "Qualité de lʼéclairage indirect.",
+    "key": "D_global_illumination_quality",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "low",
+        "label": "Faible"
+      },
+      {
+        "value": "medium",
+        "label": "Moyenne"
+      },
+      {
+        "value": "★ high",
+        "label": "Élevée"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "world"
+  },
+  {
+    "default": "Profile",
+    "label": "Brouillard et nuages",
+    "description": "Qualité des effets volumétriques.",
+    "key": "D_volumetrics_quality",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "low",
+        "label": "Faible"
+      },
+      {
+        "value": "medium",
+        "label": "Moyenne"
+      },
+      {
+        "value": "high",
+        "label": "Élevée"
+      },
+      {
+        "value": "★ ultra",
+        "label": "Ultra"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "effects"
+  },
+  {
+    "default": "Profile",
+    "label": "Particules",
+    "description": "Qualité des effets de particules.",
+    "key": "D_particle_quality",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "low",
+        "label": "Faible"
+      },
+      {
+        "value": "medium",
+        "label": "Moyenne"
+      },
+      {
+        "value": "high",
+        "label": "Élevée"
+      },
+      {
+        "value": "★ ultra",
+        "label": "Ultra"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "effects"
+  },
+  {
+    "default": "Profile",
+    "label": "Cheveux",
+    "description": "Budget mémoire de la simulation capillaire.",
+    "key": "D_hair_gpu_memory_budget",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "low",
+        "label": "Faible"
+      },
+      {
+        "value": "medium",
+        "label": "Moyenne"
+      },
+      {
+        "value": "high",
+        "label": "Élevée"
+      },
+      {
+        "value": "★ ultra",
+        "label": "Ultra"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "world"
+  },
+  {
+    "default": "Profile",
+    "label": "Ombres du soleil en RT",
+    "description": "Qualité des ombres calculées par ray tracing.",
+    "key": "D_rt_directional_shadows",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "low",
+        "label": "Faible"
+      },
+      {
+        "value": "medium",
+        "label": "Moyenne"
+      },
+      {
+        "value": "high",
+        "label": "Élevée"
+      },
+      {
+        "value": "★ ultra",
+        "label": "Ultra"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "effects"
+  },
+  {
+    "default": "Profile",
+    "label": "Ombres dynamiques en RT",
+    "description": "Ombres des objets en mouvement.",
+    "key": "D_rt_dynamic_shadows",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "★ on",
+        "label": "Activé"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "effects"
+  },
+  {
+    "default": "Profile",
+    "label": "Flou de mouvement",
+    "description": "Effet de flou lors des déplacements.",
+    "key": "D_motion_blur",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "on",
+        "label": "Activé"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "effects"
+  },
+  {
+    "default": "Off",
+    "label": "Vignettage",
+    "description": "Assombrissement des bords de lʼimage.",
+    "key": "Vignette",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "On",
+        "label": "Activé"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "effects"
+  },
+  {
+    "default": "Off",
+    "label": "Profondeur de champ",
+    "description": "Flou de lʼarrière-plan.",
+    "key": "DepthOfField",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "On",
+        "label": "Activé"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "effects"
+  },
+  {
+    "default": "Profile",
+    "label": "Netteté",
+    "description": "Renforcement des contours après mise à lʼéchelle.",
+    "key": "D_upscaler_sharpening",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "0.1",
+        "label": "0.1"
+      },
+      {
+        "value": "0.2",
+        "label": "0.2"
+      },
+      {
+        "value": "0.3",
+        "label": "0.3"
+      },
+      {
+        "value": "0.4",
+        "label": "0.4"
+      },
+      {
+        "value": "0.5",
+        "label": "0.5"
+      },
+      {
+        "value": "0.6",
+        "label": "0.6"
+      },
+      {
+        "value": "0.7",
+        "label": "0.7"
+      },
+      {
+        "value": "0.8",
+        "label": "0.8"
+      },
+      {
+        "value": "0.9",
+        "label": "0.9"
+      },
+      {
+        "value": "1.0",
+        "label": "1.0"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "effects"
+  },
+  {
+    "default": "Profile",
+    "label": "Exposition",
+    "description": "Ajustement de la luminosité.",
+    "key": "D_exposure",
+    "options": [
+      {
+        "value": "Profile",
+        "label": "Du profil"
+      },
+      {
+        "value": "Game",
+        "label": "Du jeu"
+      },
+      {
+        "value": "-1.0",
+        "label": "-1.0"
+      },
+      {
+        "value": "-0.75",
+        "label": "-0.75"
+      },
+      {
+        "value": "-0.5",
+        "label": "-0.5"
+      },
+      {
+        "value": "-0.25",
+        "label": "-0.25"
+      },
+      {
+        "value": "0.0",
+        "label": "0.0"
+      },
+      {
+        "value": "+0.25",
+        "label": "+0.25"
+      },
+      {
+        "value": "+0.5",
+        "label": "+0.5"
+      },
+      {
+        "value": "+0.75",
+        "label": "+0.75"
+      },
+      {
+        "value": "+1.0",
+        "label": "+1.0"
+      }
+    ],
+    "page": "detail",
+    "benchmarkGroup": "effects"
+  },
+  {
+    "default": "Purple",
+    "label": "Couleurs de lʼoverlay en jeu",
+    "description": "Couleurs des menus F9 et F10.",
+    "key": "Theme",
+    "options": [
+      {
+        "value": "Purple",
+        "label": "Purple"
+      },
+      {
+        "value": "Red",
+        "label": "Red"
+      },
+      {
+        "value": "Midnight",
+        "label": "Midnight"
+      },
+      {
+        "value": "Santos",
+        "label": "Santos"
+      },
+      {
+        "value": "Gold",
+        "label": "Gold"
+      },
+      {
+        "value": "Synth",
+        "label": "Synth"
+      },
+      {
+        "value": "Slate",
+        "label": "Slate"
+      }
+    ],
+    "page": "system",
+    "benchmarkGroup": "system"
+  },
+  {
+    "default": "Borderless",
+    "label": "Mode dʼaffichage",
+    "description": "Mode de la fenêtre du jeu.",
+    "key": "Window",
+    "options": [
+      {
+        "value": "Borderless",
+        "label": "Sans bordure"
+      },
+      {
+        "value": "Fullscreen",
+        "label": "Plein écran"
+      },
+      {
+        "value": "Windowed",
+        "label": "Fenêtré"
+      },
+      {
+        "value": "Borderless (No Signal fix)",
+        "label": "Sans bordure · correctif signal"
+      }
+    ],
+    "page": "system",
+    "benchmarkGroup": "image"
+  },
+  {
+    "default": "Auto",
+    "label": "Mode de contrôle",
+    "description": "Clavier et souris, manette ou détection automatique.",
+    "key": "Controls",
+    "options": [
+      {
+        "value": "Auto",
+        "label": "Automatique"
+      },
+      {
+        "value": "Mouse and keyboard",
+        "label": "Clavier et souris"
+      },
+      {
+        "value": "Controller only",
+        "label": "Manette uniquement"
+      }
+    ],
+    "page": "controls"
+  },
+  {
+    "default": "Auto",
+    "label": "Icônes des touches",
+    "description": "Symboles clavier, PlayStation ou Xbox.",
+    "key": "Prompts",
+    "options": [
+      {
+        "value": "Auto",
+        "label": "Automatique"
+      },
+      {
+        "value": "Keyboard",
+        "label": "Clavier"
+      },
+      {
+        "value": "PlayStation",
+        "label": "PlayStation"
+      },
+      {
+        "value": "Xbox",
+        "label": "Xbox"
+      }
+    ],
+    "page": "controls"
+  },
+  {
+    "default": "Off",
+    "label": "Vue à la première personne",
+    "description": "Active le réglage de caméra du moteur.",
+    "key": "FirstPerson",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "On",
+        "label": "Activé"
+      }
+    ],
+    "page": "controls"
+  },
+  {
+    "default": "Off",
+    "label": "Overlay au lancement",
+    "description": "Affiche le panneau F9 dès le démarrage.",
+    "key": "Overlay",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "On",
+        "label": "Activé"
+      }
+    ],
+    "page": "system",
+    "benchmarkGroup": "system"
+  },
+  {
+    "default": "Smooth",
+    "label": "Compilation pendant le jeu",
+    "description": "Complet : prépare aussi les pipelines compute connus avant la partie, pour réduire les attentes lors des cinématiques. Premier démarrage plus long. Fluide : préparation plus légère, avec des compilations possibles en jeu. Les pipelines inconnus restent à compiler.",
+    "key": "Compile",
+    "options": [
+      {
+        "value": "Complete",
+        "label": "Complet · cinématiques"
+      },
+      {
+        "value": "Smooth",
+        "label": "Fluide"
+      }
+    ],
+    "page": "system",
+    "benchmarkGroup": "system"
+  },
+  {
+    "default": "Auto",
+    "label": "Threads de compilation",
+    "description": "Nombre de threads utilisés pour les shaders.",
+    "key": "CompileThreads",
+    "options": [
+      {
+        "value": "Auto",
+        "label": "Automatique"
+      },
+      {
+        "value": "Max",
+        "label": "Maximum"
+      },
+      {
+        "value": "Fewer",
+        "label": "Réduit"
+      },
+      {
+        "value": "Few",
+        "label": "Minimum"
+      }
+    ],
+    "page": "system",
+    "benchmarkGroup": "system"
+  },
+  {
+    "default": "Auto",
+    "label": "Largeur des waves",
+    "description": "Auto conserve la sélection adaptée au moteur.",
+    "key": "WaveWidth",
+    "options": [
+      {
+        "value": "Auto",
+        "label": "Automatique"
+      },
+      {
+        "value": "32",
+        "label": "32"
+      },
+      {
+        "value": "64",
+        "label": "64"
+      }
+    ],
+    "page": "system",
+    "benchmarkGroup": "system"
+  },
+  {
+    "default": "On",
+    "label": "Menu ValMod",
+    "description": "Menu de mods accessible avec F5.",
+    "key": "ModMenu",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "On",
+        "label": "Activé"
+      }
+    ],
+    "page": "mods"
+  },
+  {
+    "default": "Off",
+    "label": "Menu Kerosene",
+    "description": "Menu accessible avec F12.",
+    "key": "Kerosene",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "On",
+        "label": "Activé"
+      }
+    ],
+    "page": "mods"
+  },
+  {
+    "default": "Off",
+    "label": "Multijoueur sixm",
+    "description": "Interface accessible avec F7.",
+    "key": "Multiplayer",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "On",
+        "label": "Activé"
+      }
+    ],
+    "page": "mods"
+  },
+  {
+    "default": "Skip",
+    "label": "Vidéos dʼintroduction",
+    "description": "Ignorer ou lire les vidéos au démarrage.",
+    "key": "Intro",
+    "options": [
+      {
+        "value": "Skip",
+        "label": "Ignorer"
+      },
+      {
+        "value": "Play",
+        "label": "Lire"
+      }
+    ],
+    "page": "system",
+    "benchmarkGroup": "system"
+  },
+  {
+    "default": "On",
+    "label": "Édition Ultimate",
+    "description": "Option du lanceur pour le contenu Ultimate.",
+    "key": "Ultimate",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "On",
+        "label": "Activé"
+      }
+    ],
+    "page": "mods"
+  },
+  {
+    "default": "On",
+    "label": "Chargement des mods",
+    "description": "Charge les fichiers DLL et ASI du dossier mods.",
+    "key": "Mods",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "On",
+        "label": "Activé"
+      }
+    ],
+    "page": "mods"
+  },
+  {
+    "default": "Off",
+    "label": "Diagnostic des crashs",
+    "description": "À activer pour recueillir un rapport ; peut réduire les performances.",
+    "key": "CrashData",
+    "options": [
+      {
+        "value": "Off",
+        "label": "Désactivé"
+      },
+      {
+        "value": "On",
+        "label": "Activé"
+      }
+    ],
+    "page": "system",
+    "benchmarkGroup": "system"
+  },
+  {
+    "key": "RendererMode",
+    "label": "Compatibilité graphique",
+    "description": "Stabilité : copie mémoire GPU classique, shaders sans options expérimentales, génération d’images désactivée. Performance : réglages avancés. Un changement peut recompiler les shaders.",
+    "page": "graphics",
+    "default": "Stable",
+    "options": [
+      {
+        "value": "Stable",
+        "label": "Stabilité"
+      },
+      {
+        "value": "Performance",
+        "label": "Performance"
+      }
+    ],
+    "benchmarkGroup": "system"
+  }
+]

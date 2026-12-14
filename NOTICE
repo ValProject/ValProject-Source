@@ -1,0 +1,19 @@
+ValProject — by Squirr
+Modified version by Squirr, 2026-12-14. Based on ValProject 2.12.0.
+
+ValProject includes modified code from jaxe, licensed under GPL-3.0-or-later.
+Upstream: https://git.gtahub.st/MrEikka/jaxe
+See LICENSE.
+
+ValMod is a modified version of VISE by letilav0, under the MIT license.
+Upstream: https://github.com/letilav0/VISE
+See valmod/LICENSE. Technical VISE identifiers remain for compatibility.
+
+Based on Save Garage by NotHGM (https://github.com/NotHGM/save-garage)
+The included save tooling is a modified integration, not the official Save Garage
+application. It is not made, reviewed or supported by NotHGM.
+See third_party/save-garage/LICENSE, NOTICE and CREDITS.md for its license,
+additional terms and upstream contributors. Source revision is in SOURCE.txt.
+
+Other components retain their original licenses. See LICENSES, component license
+files and dependency manifests. Assets and trademarks are covered separately.

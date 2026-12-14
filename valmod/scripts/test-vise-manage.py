@@ -1,0 +1,1992 @@
+#!/usr/bin/env python3
+ 
+
+from __future__ import annotations
+
+import io
+import json
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from typing import Iterable, List, Tuple
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+CLI_PATH = SCRIPT_DIR / "vise-manage.py"
+
+
+def build_minimal_pe64(exports: Iterable[str]) -> bytes:
+     
+    export_names = [name.encode("ascii") for name in exports]
+
+    dos_header = bytearray(0x80)
+    dos_header[0:2] = b"MZ"
+    struct.pack_into("<I", dos_header, 0x3C, 0x80)   
+
+     
+    edata_rva = 0x2000
+    edata_raw_off = 0x200
+
+    edata = bytearray()
+    if export_names:
+        num = len(export_names)
+         
+         
+         
+         
+         
+         
+        funcs_off = 40
+        names_off = funcs_off + 4 * num
+        ords_off = names_off + 4 * num
+        strings_off = ords_off + 2 * num
+
+        name_rvas: List[int] = []
+        string_blob = bytearray()
+        dll_name_rva = edata_rva + strings_off
+        string_blob.extend(b"test.dll\x00")
+        for nm in export_names:
+            name_rvas.append(edata_rva + strings_off + len(string_blob))
+            string_blob.extend(nm + b"\x00")
+
+        edata.extend(bytearray(40))
+        struct.pack_into(
+            "<IIIIIIIIII",
+            edata,
+            0,
+            0,   
+            0,   
+            0,   
+            dll_name_rva,   
+            1,   
+            num,   
+            num,   
+            edata_rva + funcs_off,   
+            edata_rva + names_off,   
+            edata_rva + ords_off,   
+        )
+        for i in range(num):
+            edata.extend(struct.pack("<I", 0x1000 + i * 16))
+        for rva in name_rvas:
+            edata.extend(struct.pack("<I", rva))
+        for i in range(num):
+            edata.extend(struct.pack("<H", i))
+        edata.extend(string_blob)
+
+    edata_virt_size = len(edata)
+    edata_raw_size = ((max(len(edata), 1) + 0x1FF) // 0x200) * 0x200
+    edata_padded = bytes(edata).ljust(edata_raw_size, b"\x00")
+
+    pe_sig = b"PE\x00\x00"
+    opt_size = 240   
+    coff = struct.pack(
+        "<HHIIIHH",
+        0x8664,   
+        1,   
+        0,   
+        0,   
+        0,   
+        opt_size,
+        0x2022,   
+    )
+
+    opt = bytearray(opt_size)
+    struct.pack_into("<H", opt, 0, 0x020B)   
+    struct.pack_into("<I", opt, 56, 0x4000)   
+    struct.pack_into("<I", opt, 60, 0x200)   
+    struct.pack_into("<I", opt, 108, 16)   
+    if export_names:
+        struct.pack_into("<II", opt, 112, edata_rva, edata_virt_size)
+
+    sec = bytearray(40)
+    sec[0:6] = b".edata"
+    struct.pack_into("<IIII", sec, 8, edata_virt_size, edata_rva, edata_raw_size, edata_raw_off)
+    struct.pack_into("<I", sec, 36, 0x40000040)
+
+    headers = bytes(dos_header) + pe_sig + coff + bytes(opt) + bytes(sec)
+    assert len(headers) <= edata_raw_off
+    return headers.ljust(edata_raw_off, b"\x00") + edata_padded
+
+
+def build_minimal_elf64(exports: Iterable[str]) -> bytes:
+     
+    export_names = [name.encode("ascii") for name in exports]
+
+     
+     
+     
+    dynstr = bytearray(b"\x00")
+    dynsym = bytearray(24)   
+
+    for nm in export_names:
+        name_off = len(dynstr)
+        dynstr.extend(nm + b"\x00")
+        st_info = (1 << 4) | 2   
+        dynsym.extend(
+            struct.pack("<IBBHQQ", name_off, st_info, 0, 1, 0x1000, 16)
+        )
+
+    dynstr_off = 64
+    dynsym_off = dynstr_off + len(dynstr)
+     
+    pad_len = (8 - (dynsym_off % 8)) % 8
+    dynsym_off += pad_len
+    shoff = dynsym_off + len(dynsym)
+    sh_pad = (8 - (shoff % 8)) % 8
+    shoff += sh_pad
+
+    ehdr = bytearray(64)
+    ehdr[0:4] = b"\x7fELF"
+    ehdr[4] = 2   
+    ehdr[5] = 1   
+    ehdr[6] = 1   
+    struct.pack_into("<HHI", ehdr, 16, 3, 62, 1)   
+    struct.pack_into("<QQQ", ehdr, 24, 0, 0, shoff)   
+    struct.pack_into("<IHHHHHH", ehdr, 48, 0, 64, 0, 0, 64, 3, 0)   
+
+    sh0 = bytes(64)
+    sh1 = struct.pack(
+        "<IIQQQQIIQQ",
+        0,   
+        3,   
+        2,   
+        0,
+        dynstr_off,
+        len(dynstr),
+        0,
+        0,
+        1,
+        0,
+    )
+    sh2 = struct.pack(
+        "<IIQQQQIIQQ",
+        0,   
+        11,   
+        2,   
+        0,
+        dynsym_off,
+        len(dynsym),
+        1,   
+        1,   
+        8,
+        24,   
+    )
+
+    return bytes(ehdr) + bytes(dynstr) + (b"\x00" * pad_len) + bytes(dynsym) + (b"\x00" * sh_pad) + sh0 + sh1 + sh2
+
+
+def sample_profile_bytes() -> bytes:
+    return (
+        json.dumps(
+            {
+                "schema": "vise.profile.v1",
+                "build": "1.0.2.1",
+                "executable": "game_scarlett_master.exe",
+                "pe_image_size": 184995840,
+                "coff_timestamp": "0x6AF783D4",
+                "hooks": {
+                    "script_tick": {
+                        "rva": "0x03DE2550",
+                        "prologue": "41 57 41 56",
+                        "patch_len": 19,
+                    },
+                    "script_context": {
+                        "rva": "0x00A54D90",
+                        "prologue": "56 48 83 EC 30",
+                    },
+                },
+            },
+            indent=2,
+        )
+        + "\n"
+    ).encode("utf-8")
+
+
+def sample_natives_bytes(count: int = 1200) -> bytes:
+    natives = [
+        {
+            "hash": f"0x{0x1000000000000000 + i:016X}",
+            "name": f"TEST::NATIVE_{i}",
+            "rva": f"0x{0x04000000 + i * 16:08X}",
+        }
+        for i in range(count)
+    ]
+    return (
+        json.dumps(
+            {
+                "schema": "vise.native_map.v1",
+                "build": "1.0.2.1",
+                "natives": natives,
+            }
+        )
+        + "\n"
+    ).encode("utf-8")
+
+
+def run_cli(*cli_args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(CLI_PATH), *cli_args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+class ViseManageTests(unittest.TestCase):
+    def _create_windows_bundle_zip(self, zip_path: Path, ini_override: str | None = None) -> None:
+        prefix = "VISE-Runner-Bundle-0.1.0-windows-x64/"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr(prefix + "xinput1_4.dll", build_minimal_pe64(["XInputGetState"]))
+            zf.writestr(prefix + "vise_core.dll", build_minimal_pe64(["vise_core_bootstrap"]))
+            zf.writestr(
+                prefix + "plugins/vise-menu.asi",
+                build_minimal_pe64(["vise_plugin_init", "vise_plugin_shutdown"]),
+            )
+            zf.writestr(
+                prefix + "plugins/vise-luau.asi",
+                build_minimal_pe64(
+                    ["vise_plugin_init", "vise_plugin_shutdown", "vise_luau_watch_directory"]
+                ),
+            )
+            zf.writestr(prefix + "profiles/1.0.2.1.json", sample_profile_bytes())
+            zf.writestr(prefix + "profiles/natives.1.0.2.1.json", sample_natives_bytes())
+            zf.writestr(prefix + "scripts/vise_trainer.luau", b"vise.log('trainer')\n")
+            if ini_override is not None:
+                zf.writestr(prefix + "vise.ini", ini_override.encode("utf-8"))
+
+    def _create_linux_bundle_tar(self, tar_path: Path) -> None:
+        prefix = "VISE-Linux-Runner-Bundle-0.1.0-linux-x64/"
+        files = {
+            prefix + "libvise_core.so": build_minimal_elf64(["vise_core_bootstrap_utf8"]),
+            prefix + "plugins/libvise-luau.so": build_minimal_elf64(
+                ["vise_plugin_init", "vise_plugin_shutdown", "vise_luau_watch_directory"]
+            ),
+            prefix + "profiles/1.0.2.1.json": sample_profile_bytes(),
+            prefix + "profiles/natives.1.0.2.1.json": sample_natives_bytes(),
+            prefix + "scripts/heartbeat.luau": b"vise.log('hb')\n",
+            prefix + "vise.ini": b"[vise]\ntick_hz = 60\nenable_luau_watch = true\n",
+        }
+        with tarfile.open(tar_path, "w:gz") as tf:
+            for name, payload in files.items():
+                ti = tarfile.TarInfo(name=name)
+                ti.size = len(payload)
+                tf.addfile(ti, io.BytesIO(payload))
+
+    def test_install_dry_run_real_preserve_config_and_saves(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle_zip = root / "bundle.zip"
+             
+            self._create_windows_bundle_zip(
+                bundle_zip, ini_override="[vise]\ntick_hz = 60\nenable_overlay = true\n"
+            )
+
+            target = root / "runner"
+            target.mkdir()
+             
+            save_dir = target / "data" / "7952987A"
+            save_dir.mkdir(parents=True)
+            save_file = save_dir / "save01.sav"
+            save_payload = b"USER_SAVE_BYTES_DO_NOT_TOUCH_12345"
+            save_file.write_bytes(save_payload)
+            runner_cfg = target / "victory.toml"
+            runner_cfg.write_text("fullscreen = false\n", encoding="utf-8")
+
+             
+            res = run_cli(
+                "install",
+                "--target",
+                str(target),
+                "--bundle",
+                str(bundle_zip),
+                "--platform",
+                "windows",
+                "--dry-run",
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("[dry-run]", res.stdout)
+            self.assertFalse((target / "vise_core.dll").exists())
+            self.assertFalse((target / "vise.ini").exists())
+
+             
+            res = run_cli(
+                "install",
+                "--target",
+                str(target),
+                "--bundle",
+                str(bundle_zip),
+                "--platform",
+                "windows",
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue((target / "xinput1_4.dll").is_file())
+            self.assertTrue((target / "vise_core.dll").is_file())
+            self.assertTrue((target / "plugins" / "vise-menu.asi").is_file())
+            self.assertTrue((target / "plugins" / "vise-luau.asi").is_file())
+            self.assertTrue((target / "profiles" / "1.0.2.1.json").is_file())
+            self.assertTrue((target / "profiles" / "natives.1.0.2.1.json").is_file())
+            self.assertTrue((target / "scripts" / "vise_trainer.luau").is_file())
+
+             
+            ini_text = (target / "vise.ini").read_text(encoding="utf-8")
+            self.assertIn("enable_overlay = false", ini_text)
+            self.assertNotIn("enable_overlay = true", ini_text)
+
+             
+            self.assertEqual(save_file.read_bytes(), save_payload)
+            self.assertEqual(runner_cfg.read_text(encoding="utf-8"), "fullscreen = false\n")
+
+             
+            custom_ini = "[vise]\ntick_hz = 120\nlog_level = debug\nenable_overlay = false\n"
+            (target / "vise.ini").write_text(custom_ini, encoding="utf-8")
+            res2 = run_cli(
+                "install",
+                "--target",
+                str(target),
+                "--bundle",
+                str(bundle_zip),
+                "--platform",
+                "windows",
+            )
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertEqual((target / "vise.ini").read_text(encoding="utf-8"), custom_ini)
+
+             
+            res3 = run_cli(
+                "install",
+                "--target",
+                str(target),
+                "--bundle",
+                str(bundle_zip),
+                "--platform",
+                "windows",
+                "--force-config",
+            )
+            self.assertEqual(res3.returncode, 0, res3.stderr)
+            forced_ini = (target / "vise.ini").read_text(encoding="utf-8")
+            self.assertIn("tick_hz = 60", forced_ini)
+            self.assertIn("enable_overlay = false", forced_ini)
+            self.assertEqual(save_file.read_bytes(), save_payload)
+
+    def test_install_linux_tar_gz_and_directory_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tar_path = root / "VISE-Linux-Runner-Bundle-0.1.0-linux-x64.tar.gz"
+            self._create_linux_bundle_tar(tar_path)
+
+            target = root / "xmem_runner"
+            res = run_cli(
+                "install",
+                "--target",
+                str(target),
+                "--bundle",
+                str(tar_path),
+                "--platform",
+                "auto",
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue((target / "libvise_core.so").is_file())
+            self.assertTrue((target / "plugins" / "libvise-luau.so").is_file())
+            self.assertTrue((target / "profiles" / "1.0.2.1.json").is_file())
+            self.assertTrue((target / "scripts" / "heartbeat.luau").is_file())
+            self.assertIn("enable_overlay = false", (target / "vise.ini").read_text(encoding="utf-8"))
+
+             
+            dir_bundle = root / "dir_bundle"
+            (dir_bundle / "plugins").mkdir(parents=True)
+            (dir_bundle / "profiles").mkdir(parents=True)
+            (dir_bundle / "libvise_core.so").write_bytes(build_minimal_elf64(["vise_core_bootstrap_utf8"]))
+            (dir_bundle / "profiles" / "1.0.2.1.json").write_bytes(sample_profile_bytes())
+            (dir_bundle / "profiles" / "natives.1.0.2.1.json").write_bytes(sample_natives_bytes())
+            target2 = root / "xmem_runner2"
+            res_dir = run_cli(
+                "install",
+                "--target",
+                str(target2),
+                "--bundle",
+                str(dir_bundle),
+                "--platform",
+                "linux",
+            )
+            self.assertEqual(res_dir.returncode, 0, res_dir.stderr)
+            self.assertTrue((target2 / "libvise_core.so").is_file())
+
+    def test_install_rejects_archive_path_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evil_zip = root / "evil.zip"
+            with zipfile.ZipFile(evil_zip, "w") as zf:
+                zf.writestr("../escape.dll", b"evil")
+                zf.writestr("vise_core.dll", build_minimal_pe64(["vise_core_bootstrap"]))
+
+            target = root / "runner"
+            target.mkdir()
+            res = run_cli("install", "--target", str(target), "--bundle", str(evil_zip))
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("traversal", res.stderr.lower())
+            self.assertFalse((root / "escape.dll").exists())
+
+            evil_tar = root / "evil.tar.gz"
+            with tarfile.open(evil_tar, "w:gz") as tf:
+                ti = tarfile.TarInfo(name="../../escape.so")
+                data = b"evil"
+                ti.size = len(data)
+                tf.addfile(ti, io.BytesIO(data))
+
+            res_tar = run_cli(
+                "install",
+                "--target",
+                str(target),
+                "--bundle",
+                str(evil_tar),
+                "--platform",
+                "linux",
+            )
+            self.assertNotEqual(res_tar.returncode, 0)
+            self.assertIn("traversal", res_tar.stderr.lower())
+
+    def test_doctor_healthy_windows_and_linux_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+             
+            win_zip = root / "win.zip"
+            self._create_windows_bundle_zip(win_zip)
+            win_dir = root / "win_runner"
+            self.assertEqual(
+                run_cli("install", "--target", str(win_dir), "--bundle", str(win_zip)).returncode,
+                0,
+            )
+            (win_dir / "vise.log").write_text(
+                "\n".join(
+                    [
+                        f"[INFO] vise_core bootstrap started; root={win_dir}",
+                        "[INFO] matched target image: build='1.0.2.1' executable='game_scarlett_master.exe' base=0x00007FFB2A510000 image_size=184995840 coff_timestamp=0x6AF783D4",
+                        "[INFO] live native handler verification: verified=6814, skipped=15",
+                        "[INFO] live native discovery complete: named=6814, pdata_total=6805, total_registered=6814",
+                        "[INFO] loaded plugin 'vise-luau.asi'",
+                        "[INFO] loaded plugin 'vise-menu.asi'",
+                        "[INFO] plugin directory load complete: loaded=2, failed=0",
+                        f"[INFO] luau directory watch active: '{win_dir / 'scripts'}'",
+                        "[INFO] script-thread inline hook installed at 0x00007FFB2E2F2550 (rva=0x03DE2550, patch_len=19)",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            res_win = run_cli("doctor", "--target", str(win_dir), "--json")
+            self.assertEqual(res_win.returncode, 0, res_win.stdout + res_win.stderr)
+            report = json.loads(res_win.stdout)
+            self.assertEqual(report["schema"], "vise.doctor.v1")
+            self.assertEqual(report["platform"], "windows")
+            self.assertEqual(report["status"], "healthy")
+            self.assertEqual(report["log"]["matched_image"]["base"], "0x00007FFB2A510000")
+            self.assertEqual(report["log"]["verified_natives"], 6814)
+            self.assertEqual(report["log"]["loaded_plugins"], ["vise-luau.asi", "vise-menu.asi"])
+            self.assertEqual(report["log"]["script_thread_hook"]["status"], "installed")
+
+             
+            lin_tar = root / "lin.tar.gz"
+            self._create_linux_bundle_tar(lin_tar)
+            lin_dir = root / "lin_runner"
+            self.assertEqual(
+                run_cli(
+                    "install",
+                    "--target",
+                    str(lin_dir),
+                    "--bundle",
+                    str(lin_tar),
+                    "--platform",
+                    "linux",
+                ).returncode,
+                0,
+            )
+            (lin_dir / "vise.log").write_text(
+                "\n".join(
+                    [
+                        f"[INFO] libvise_core.so bootstrap started; root={lin_dir}",
+                        "[INFO] matched target image via /proc/self/maps: build='1.0.2.1' executable='game_scarlett_master.exe' base=0x00007F0010000000 image_size=184995840 coff_timestamp=0x6AF783D4",
+                        "[INFO] live native handler verification: verified=6814, skipped=15",
+                        "[INFO] loaded plugin 'libvise-luau.so'",
+                        "[INFO] plugin directory load complete: loaded=1, failed=0",
+                        f"[INFO] luau directory watch active: '{lin_dir / 'scripts'}'",
+                        "[INFO] script-thread inline hook installed at 0x00007F0013DE2550 (rva=0x03DE2550, patch_len=19)",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            res_lin = run_cli("doctor", "--target", str(lin_dir), "--json")
+            self.assertEqual(res_lin.returncode, 0, res_lin.stdout + res_lin.stderr)
+            lin_report = json.loads(res_lin.stdout)
+            self.assertEqual(lin_report["platform"], "linux")
+            self.assertEqual(lin_report["status"], "healthy")
+            self.assertEqual(lin_report["log"]["matched_image"]["base"], "0x00007F0010000000")
+
+    def test_doctor_detects_broken_config_bad_plugin_and_log_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            win_zip = root / "win.zip"
+            self._create_windows_bundle_zip(win_zip)
+            target = root / "broken_runner"
+            self.assertEqual(
+                run_cli("install", "--target", str(target), "--bundle", str(win_zip)).returncode,
+                0,
+            )
+
+             
+            (target / "vise.ini").write_text(
+                "[vise]\ntick_hz = 999\nbogus_key = yes\nplugins_dir = ../escape\n",
+                encoding="utf-8",
+            )
+             
+            (target / "plugins" / "no_init.asi").write_bytes(build_minimal_pe64(["some_other_fn"]))
+             
+            (target / "vise.log").write_text(
+                "\n".join(
+                    [
+                        "[WARN] script-thread inline hook skipped (mprotect denied)",
+                        "[WARN] failed to load profile 'schema.json': unknown profile field '$schema'",
+                        "[ERROR] failed to load plugin 'no_init.asi': missing vise_plugin_init",
+                        "[INFO] plugin directory load complete: loaded=2, failed=1",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            res = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res.returncode, 1)
+            report = json.loads(res.stdout)
+            self.assertEqual(report["status"], "unhealthy")
+            self.assertFalse(report["config"]["ok"])
+            self.assertGreaterEqual(len(report["config"]["errors"]), 3)
+            self.assertEqual(report["log"]["script_thread_hook"]["status"], "skipped")
+            self.assertEqual(len(report["log"]["errors"]), 1)
+            self.assertIn("vise-manage plugins disable", report["log"]["errors"][0]["fix"])
+            self.assertEqual(len(report["log"]["warnings"]), 2)
+            self.assertTrue(report["log"]["warnings"][0]["fix"])
+            self.assertIn("profiles/1.0.2.1.json", report["log"]["warnings"][1]["fix"])
+
+            bad_plugin = next(p for p in report["plugins"] if p["name"] == "no_init.asi")
+            self.assertTrue(bad_plugin["valid_binary"])
+            self.assertFalse(bad_plugin["exports_vise_plugin_init"])
+
+    def test_plugins_and_scripts_enable_disable_list_and_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            win_zip = root / "win.zip"
+            self._create_windows_bundle_zip(win_zip)
+            target = root / "runner"
+            self.assertEqual(
+                run_cli("install", "--target", str(target), "--bundle", str(win_zip)).returncode,
+                0,
+            )
+
+             
+            res_dis = run_cli("plugins", "disable", "vise-menu", "--target", str(target))
+            self.assertEqual(res_dis.returncode, 0, res_dis.stderr)
+            self.assertFalse((target / "plugins" / "vise-menu.asi").exists())
+            self.assertTrue((target / "plugins" / ".disabled" / "vise-menu.asi").is_file())
+
+             
+            res_list = run_cli("plugins", "list", "--target", str(target), "--json")
+            self.assertEqual(res_list.returncode, 0, res_list.stderr)
+            pdata = json.loads(res_list.stdout)
+            states = {p["name"]: p["state"] for p in pdata["plugins"]}
+            self.assertEqual(states["vise-menu.asi"], "disabled")
+            self.assertEqual(states["vise-luau.asi"], "enabled")
+
+             
+            res_en = run_cli("plugins", "enable", "vise-menu.asi", "--target", str(target))
+            self.assertEqual(res_en.returncode, 0, res_en.stderr)
+            self.assertTrue((target / "plugins" / "vise-menu.asi").is_file())
+            self.assertFalse((target / "plugins" / ".disabled" / "vise-menu.asi").exists())
+
+             
+            res_sdis = run_cli("scripts", "disable", "vise_trainer", "--target", str(target))
+            self.assertEqual(res_sdis.returncode, 0, res_sdis.stderr)
+            self.assertFalse((target / "scripts" / "vise_trainer.luau").exists())
+            self.assertTrue((target / "scripts" / ".disabled" / "vise_trainer.luau").is_file())
+
+             
+            res_slist = run_cli("scripts", "list", "--target", str(target), "--json")
+            self.assertEqual(res_slist.returncode, 0, res_slist.stderr)
+            sdata = json.loads(res_slist.stdout)
+            self.assertEqual(sdata["scripts"][0]["name"], "vise_trainer.luau")
+            self.assertEqual(sdata["scripts"][0]["state"], "disabled")
+
+             
+            res_sen = run_cli("scripts", "enable", "vise_trainer.luau", "--target", str(target))
+            self.assertEqual(res_sen.returncode, 0, res_sen.stderr)
+            self.assertTrue((target / "scripts" / "vise_trainer.luau").is_file())
+
+    def test_path_traversal_rejected_on_plugins_and_scripts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "runner"
+            (target / "plugins").mkdir(parents=True)
+            (target / "scripts").mkdir(parents=True)
+            (target / "vise_core.dll").write_bytes(build_minimal_pe64(["vise_core_bootstrap"]))
+            (target / "vise.ini").write_text("[vise]\ntick_hz = 60\n", encoding="utf-8")
+
+            bad_names = [
+                "../vise_core.dll",
+                "..\\vise_core.dll",
+                "../vise.ini",
+                "/etc/passwd",
+                "C:\\Windows\\System32\\cmd.exe",
+                "sub/mod.asi",
+                "sub\\mod.luau",
+                "..",
+                ".disabled",
+                "a..b.asi",
+            ]
+            for bad in bad_names:
+                for cmd in ("plugins", "scripts"):
+                    for action in ("disable", "enable"):
+                        res = run_cli(cmd, action, bad, "--target", str(target))
+                        self.assertNotEqual(
+                            res.returncode,
+                            0,
+                            f"Expected rejection for {cmd} {action} {bad!r}",
+                        )
+
+             
+            self.assertTrue((target / "vise_core.dll").is_file())
+            self.assertTrue((target / "vise.ini").is_file())
+
+    def test_doctor_corrupted_profiles_and_bad_elf64(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lin_tar = root / "lin.tar.gz"
+            self._create_linux_bundle_tar(lin_tar)
+            target = root / "lin_bad"
+            self.assertEqual(
+                run_cli(
+                    "install",
+                    "--target",
+                    str(target),
+                    "--bundle",
+                    str(lin_tar),
+                    "--platform",
+                    "linux",
+                ).returncode,
+                0,
+            )
+
+             
+            (target / "profiles" / "1.0.2.1.json").write_text("{not valid json", encoding="utf-8")
+            (target / "profiles" / "natives.1.0.2.1.json").unlink()
+             
+            (target / "plugins" / "no_init.so").write_bytes(build_minimal_elf64(["other_symbol"]))
+            (target / "plugins" / "corrupt.so").write_bytes(b"NOT_AN_ELF_FILE")
+
+            res = run_cli("doctor", "--target", str(target), "--platform", "linux", "--json")
+            self.assertEqual(res.returncode, 1)
+            report = json.loads(res.stdout)
+            self.assertEqual(report["status"], "unhealthy")
+            self.assertFalse(report["profiles"]["build_profile_ok"])
+            self.assertFalse(report["profiles"]["natives_catalog_ok"])
+
+            by_name = {p["name"]: p for p in report["plugins"]}
+            self.assertTrue(by_name["no_init.so"]["valid_binary"])
+            self.assertFalse(by_name["no_init.so"]["exports_vise_plugin_init"])
+            self.assertFalse(by_name["corrupt.so"]["valid_binary"])
+
+    def test_new_mod_delegates_to_scaffolder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            luau_dir = Path(tmp) / "my_luau_mod"
+            res = run_cli(
+                "new-mod",
+                "TestCliMod",
+                "--template",
+                "luau",
+                "--out",
+                str(luau_dir),
+                "--author",
+                "Tester",
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertTrue((luau_dir / "test_cli_mod.luau").is_file())
+            self.assertTrue((luau_dir / ".luaurc").is_file())
+            self.assertTrue((luau_dir / ".vscode" / "settings.json").is_file())
+
+            cpp_dir = Path(tmp) / "my_cpp_mod"
+            res_cpp = run_cli(
+                "new-mod",
+                "TestCppMod",
+                "--template",
+                "cpp",
+                "--out",
+                str(cpp_dir),
+                "--author",
+                "Tester",
+            )
+            self.assertEqual(res_cpp.returncode, 0, res_cpp.stdout + res_cpp.stderr)
+            self.assertTrue((cpp_dir / "CMakeLists.txt").is_file())
+            self.assertTrue((cpp_dir / "src" / "plugin.cpp").is_file())
+
+    def test_lookup_natives_vehicles_explosions_mods_radio_weapons_and_json(self) -> None:
+         
+        res_nat = run_cli("lookup", "PLAYER::GET_PLAYER_PED", "--kind", "native", "--json")
+        self.assertEqual(res_nat.returncode, 0, res_nat.stderr)
+        data_nat = json.loads(res_nat.stdout)
+        self.assertEqual(data_nat["schema"], "vise.lookup.v1")
+        self.assertEqual(data_nat["build"], "1.0.2.1")
+        self.assertGreaterEqual(data_nat["returned"], 1)
+        self.assertEqual(data_nat["results"][0]["name"], "PLAYER::GET_PLAYER_PED")
+        self.assertTrue(data_nat["results"][0]["hash"].startswith("0x"))
+        self.assertTrue(data_nat["results"][0]["rva"].startswith("0x"))
+
+         
+        res_hex = run_cli("lookup", "0x5192505EB68D5FDD", "--kind", "native", "--json")
+        self.assertEqual(res_hex.returncode, 0, res_hex.stderr)
+        data_hex = json.loads(res_hex.stdout)
+        self.assertEqual(data_hex["results"][0]["name"], "AICOVERPOINT::TASK_ENTER_COVER")
+
+        res_disc = run_cli("lookup", "0xF03D6B0B7AB5351B", "--kind", "native", "--json")
+        self.assertEqual(res_disc.returncode, 0, res_disc.stderr)
+        data_disc = json.loads(res_disc.stdout)
+        self.assertEqual(data_disc["results"][0]["name"], "AUDIO::_ADD_BLACKBOARD_DATA_ARRAY")
+        self.assertTrue(data_disc["results"][0].get("discovered_unnamed"))
+
+         
+        res_veh = run_cli("lookup", "bmx", "--kind", "vehicle", "--json")
+        self.assertEqual(res_veh.returncode, 0, res_veh.stderr)
+        data_veh = json.loads(res_veh.stdout)
+        self.assertEqual(data_veh["results"][0]["kind"], "vehicle")
+        self.assertEqual(data_veh["results"][0]["name"], "bmx")
+        self.assertEqual(data_veh["results"][0]["mm3_lo64"], "0x70D54E4D43616BCB")
+        self.assertEqual(data_veh["results"][0]["category"], "bicycles")
+
+         
+        res_rocket = run_cli("lookup", "ROCKET", "--kind", "explosion", "--json")
+        self.assertEqual(res_rocket.returncode, 0, res_rocket.stderr)
+        data_rocket = json.loads(res_rocket.stdout)
+        rocket_entry = next(r for r in data_rocket["results"] if r["name"] == "EXP_TAG_ROCKET")
+        self.assertEqual(rocket_entry["id"], 38)
+
+        res_flash = run_cli("lookup", "FLASHBANG", "--kind", "explosion", "--json")
+        self.assertEqual(res_flash.returncode, 0, res_flash.stderr)
+        data_flash = json.loads(res_flash.stdout)
+        flash_entry = next(r for r in data_flash["results"] if r["name"] == "EXP_TAG_FLASHBANG")
+        self.assertEqual(flash_entry["id"], 53)
+
+         
+        res_tbl = run_cli("lookup", "rocket", "--kind", "explosion")
+        self.assertEqual(res_tbl.returncode, 0, res_tbl.stderr)
+        self.assertIn("EXP_TAG_ROCKET", res_tbl.stdout)
+        self.assertIn("id=38", res_tbl.stdout)
+
+         
+        res_mod = run_cli("lookup", "NITROUS_BOOST_BASIC", "--kind", "mod", "--json")
+        self.assertEqual(res_mod.returncode, 0, res_mod.stderr)
+        data_mod = json.loads(res_mod.stdout)
+        self.assertEqual(data_mod["results"][0]["name"], "NITROUS_BOOST_BASIC")
+        self.assertEqual(data_mod["results"][0]["hash"], "0x587B20F4")
+        self.assertEqual(data_mod["results"][0]["slot"], "BOOST")
+
+        res_jason = run_cli("lookup", "jason", "--kind", "mod", "--json")
+        self.assertEqual(res_jason.returncode, 0, res_jason.stderr)
+        data_jason = json.loads(res_jason.stdout)
+        jason_entry = next(r for r in data_jason["results"] if r["name"] == "player_jason")
+        self.assertEqual(jason_entry["perschar_hash"], "0x072B3FF4")
+
+         
+        res_radio = run_cli("lookup", "Radio_Genre_All", "--kind", "radio", "--json")
+        self.assertEqual(res_radio.returncode, 0, res_radio.stderr)
+        self.assertEqual(json.loads(res_radio.stdout)["results"][0]["index"], 0)
+
+        res_weap = run_cli("lookup", "WEAPON_UNARMED", "--kind", "weapon", "--json")
+        self.assertEqual(res_weap.returncode, 0, res_weap.stderr)
+        self.assertEqual(json.loads(res_weap.stdout)["results"][0]["hash"], "0xA2719263")
+
+        res_lim = run_cli("lookup", "a", "--kind", "vehicle", "--limit", "3", "--json")
+        self.assertEqual(res_lim.returncode, 0, res_lim.stderr)
+        data_lim = json.loads(res_lim.stdout)
+        self.assertEqual(data_lim["returned"], 3)
+        self.assertGreater(data_lim["total_matches"], 3)
+
+    def test_validate_valid_and_invalid_luau_scripts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            good_script = root / "good_mod.luau"
+            good_script.write_text(
+                "\n".join(
+                    [
+                        "-- Valid VISE Luau script",
+                        "vise.on_tick(function(_dt: number)",
+                        '    if not vise.native.available() then return end',
+                        '    local _ok, _h = pcall(vise.native.call, "CLOCK::GET_CLOCK_HOURS", "->i32")',
+                        '    local _ok2, _p = pcall(vise.native.call, "PLAYER::GET_PLAYER_PED", "i32->h", 0)',
+                        "end)",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            res_ok = run_cli("validate", str(good_script), "--strict", "--json")
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+            ok_data = json.loads(res_ok.stdout)
+            self.assertEqual(ok_data["schema"], "vise.luau-validator.v1")
+            self.assertTrue(ok_data["passed"])
+            self.assertEqual(ok_data["summary"]["errors"], 0)
+            self.assertEqual(ok_data["summary"]["warnings"], 0)
+
+            bad_script = root / "bad_mod.luau"
+            bad_script.write_text(
+                "\n".join(
+                    [
+                        "-- Invalid VISE Luau script",
+                        'vise.native.call("PLAYER::FAKE_NONEXISTENT_NATIVE", "->i32")',
+                        'vise.native.call("0xDEADBEEF12345678", "->i32")',
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            res_bad = run_cli("validate", str(bad_script), "--json")
+            self.assertEqual(res_bad.returncode, 1, res_bad.stdout + res_bad.stderr)
+            bad_data = json.loads(res_bad.stdout)
+            self.assertFalse(bad_data["passed"])
+            self.assertGreaterEqual(bad_data["summary"]["errors"], 2)
+
+    def test_new_mod_luau_template_passes_strict_validation_and_wave2_refs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            luau_dir = Path(tmp) / "strict_luau_mod"
+            res = run_cli(
+                "new-mod",
+                "StrictWaveTwoMod",
+                "--template",
+                "luau",
+                "--out",
+                str(luau_dir),
+                "--author",
+                "Tester",
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            luau_file = luau_dir / "strict_wave_two_mod.luau"
+            self.assertTrue(luau_file.is_file())
+            luau_text = luau_file.read_text(encoding="utf-8")
+            for token in ("vise.events", "vise.storage", "vise.input", "vise-manage lookup"):
+                self.assertIn(token, luau_text)
+
+            val = run_cli("validate", str(luau_file), "--strict", "--json")
+            self.assertEqual(val.returncode, 0, val.stdout + val.stderr)
+            val_data = json.loads(val.stdout)
+            self.assertTrue(val_data["passed"])
+            self.assertEqual(val_data["summary"]["errors"], 0)
+            self.assertEqual(val_data["summary"]["warnings"], 0)
+
+            cpp_dir = Path(tmp) / "wave2_cpp_mod"
+            res_cpp = run_cli(
+                "new-mod",
+                "WaveTwoCppMod",
+                "--template",
+                "cpp",
+                "--out",
+                str(cpp_dir),
+                "--author",
+                "Tester",
+            )
+            self.assertEqual(res_cpp.returncode, 0, res_cpp.stdout + res_cpp.stderr)
+            cpp_text = (cpp_dir / "src" / "plugin.cpp").read_text(encoding="utf-8")
+            for helper in (
+                "vise::game::Protagonist",
+                "vise::game::Vehicle",
+                "vise::game::Fire",
+                "vise::game::Audio",
+                "vise::game::Object",
+            ):
+                self.assertIn(helper, cpp_text)
+
+
+    def test_install_case_insensitive_vise_ini_cannot_bypass_safety_or_preserve(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle_zip = root / "upper_ini.zip"
+            prefix = "VISE-Runner-Bundle-0.1.0-windows-x64/"
+            with zipfile.ZipFile(bundle_zip, "w") as zf:
+                zf.writestr(prefix + "xinput1_4.dll", build_minimal_pe64(["XInputGetState"]))
+                zf.writestr(prefix + "vise_core.dll", build_minimal_pe64(["vise_core_bootstrap"]))
+                zf.writestr(prefix + "profiles/1.0.2.1.json", sample_profile_bytes())
+                zf.writestr(prefix + "profiles/natives.1.0.2.1.json", sample_natives_bytes())
+                zf.writestr(prefix + "VISE.ini", b"[vise]\ntick_hz = 60\nenable_overlay = true\n")
+
+            target = root / "runner"
+            res = run_cli(
+                "install", "--target", str(target), "--bundle", str(bundle_zip), "--platform", "windows"
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue((target / "vise.ini").is_file())
+            self.assertNotIn("VISE.ini", {p.name for p in target.iterdir()})
+            ini_text = (target / "vise.ini").read_text(encoding="utf-8")
+            self.assertIn("enable_overlay = false", ini_text)
+            self.assertNotIn("enable_overlay = true", ini_text)
+
+             
+            custom_ini = "[vise]\ntick_hz = 120\nenable_overlay = false\n"
+            (target / "vise.ini").write_text(custom_ini, encoding="utf-8")
+            res2 = run_cli(
+                "install", "--target", str(target), "--bundle", str(bundle_zip), "--platform", "windows"
+            )
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertEqual((target / "vise.ini").read_text(encoding="utf-8"), custom_ini)
+            self.assertNotIn("VISE.ini", {p.name for p in target.iterdir()})
+
+             
+            res3 = run_cli(
+                "install",
+                "--target",
+                str(target),
+                "--bundle",
+                str(bundle_zip),
+                "--platform",
+                "windows",
+                "--force-config",
+            )
+            self.assertEqual(res3.returncode, 0, res3.stderr)
+            forced_ini = (target / "vise.ini").read_text(encoding="utf-8")
+            self.assertIn("tick_hz = 60", forced_ini)
+            self.assertIn("enable_overlay = false", forced_ini)
+
+    def test_lookup_protagonist_and_landmark_kinds(self) -> None:
+        res_prot = run_cli("lookup", "jason", "--kind", "protagonist", "--json")
+        self.assertEqual(res_prot.returncode, 0, res_prot.stderr)
+        data_prot = json.loads(res_prot.stdout)
+        self.assertEqual(data_prot["kind"], "protagonist")
+        self.assertGreaterEqual(data_prot["returned"], 1)
+        self.assertTrue(all(r["kind"] == "protagonist" for r in data_prot["results"]))
+        jason = next(r for r in data_prot["results"] if r["name"] == "player_jason")
+        self.assertEqual(jason["perschar_hash"], "0x072B3FF4")
+
+        res_lm = run_cli("lookup", "leonida", "--kind", "landmark", "--json")
+        self.assertEqual(res_lm.returncode, 0, res_lm.stderr)
+        data_lm = json.loads(res_lm.stdout)
+        self.assertEqual(data_lm["kind"], "landmark")
+        self.assertGreaterEqual(data_lm["returned"], 1)
+        self.assertTrue(all(r["kind"] == "landmark" for r in data_lm["results"]))
+
+    def test_json_cli_error_outputs_json_and_exits_2(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_dir = Path(tmp) / "does_not_exist"
+            res = run_cli("doctor", "--target", str(missing_dir), "--json")
+            self.assertEqual(res.returncode, 2)
+            self.assertEqual(res.stderr, "")
+            payload = json.loads(res.stdout)
+            self.assertEqual(set(payload.keys()), {"error"})
+            self.assertIn("does not exist", payload["error"])
+
+            res_lookup = run_cli("lookup", "   ", "--json")
+            self.assertEqual(res_lookup.returncode, 2)
+            self.assertEqual(res_lookup.stderr, "")
+            lookup_err = json.loads(res_lookup.stdout)
+            self.assertIn("empty", lookup_err["error"].lower())
+
+            res_plain = run_cli("doctor", "--target", str(missing_dir))
+            self.assertEqual(res_plain.returncode, 2)
+            self.assertIn("Error:", res_plain.stderr)
+
+    def test_doctor_manifest_sha256_and_scripts_directory_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            win_zip = root / "win.zip"
+            self._create_windows_bundle_zip(win_zip)
+            target = root / "runner"
+            self.assertEqual(
+                run_cli("install", "--target", str(target), "--bundle", str(win_zip)).returncode,
+                0,
+            )
+
+             
+            res_ok = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+            rep_ok = json.loads(res_ok.stdout)
+            self.assertTrue(rep_ok["manifest"]["present"])
+            self.assertGreater(rep_ok["manifest"]["checked"], 0)
+            self.assertEqual(rep_ok["manifest"]["modified"], [])
+            self.assertEqual(rep_ok["manifest"]["missing"], [])
+            self.assertTrue(
+                any(c["id"] == "manifest.integrity" and c["status"] == "ok" for c in rep_ok["checks"])
+            )
+
+             
+            (target / "scripts" / "vise_trainer.luau").write_text("-- modified\n", encoding="utf-8")
+            (target / "plugins" / "vise-menu.asi").unlink()
+            for idx in range(65):
+                (target / "scripts" / f"extra_{idx:02d}.txt").write_text("x", encoding="utf-8")
+
+            res_warn = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res_warn.returncode, 0, res_warn.stdout + res_warn.stderr)
+            rep_warn = json.loads(res_warn.stdout)
+            self.assertIn("scripts/vise_trainer.luau", rep_warn["manifest"]["modified"])
+            self.assertIn("plugins/vise-menu.asi", rep_warn["manifest"]["missing"])
+            checks_by_id = {c["id"]: c for c in rep_warn["checks"]}
+            self.assertEqual(checks_by_id["manifest.modified"]["status"], "warn")
+            self.assertEqual(checks_by_id["manifest.missing"]["status"], "warn")
+            self.assertEqual(checks_by_id["scripts.directory_limit"]["status"], "warn")
+            self.assertIn("64", checks_by_id["scripts.directory_limit"]["message"])
+
+    def test_toggle_item_already_enabled_and_already_disabled_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            win_zip = root / "win.zip"
+            self._create_windows_bundle_zip(win_zip)
+            target = root / "runner"
+            self.assertEqual(
+                run_cli("install", "--target", str(target), "--bundle", str(win_zip)).returncode,
+                0,
+            )
+
+             
+            res_pen = run_cli("plugins", "enable", "vise-menu", "--target", str(target))
+            self.assertEqual(res_pen.returncode, 2)
+            self.assertIn("already enabled", res_pen.stderr.lower())
+
+            res_pen_json = run_cli("plugins", "enable", "vise-menu", "--target", str(target), "--json")
+            self.assertEqual(res_pen_json.returncode, 2)
+            self.assertIn("already enabled", json.loads(res_pen_json.stdout)["error"].lower())
+
+             
+            self.assertEqual(
+                run_cli("plugins", "disable", "vise-menu", "--target", str(target)).returncode, 0
+            )
+            res_pdis2 = run_cli("plugins", "disable", "vise-menu", "--target", str(target))
+            self.assertEqual(res_pdis2.returncode, 2)
+            self.assertIn("already disabled", res_pdis2.stderr.lower())
+
+             
+            res_sen = run_cli("scripts", "enable", "vise_trainer", "--target", str(target))
+            self.assertEqual(res_sen.returncode, 2)
+            self.assertIn("already enabled", res_sen.stderr.lower())
+
+            self.assertEqual(
+                run_cli("scripts", "disable", "vise_trainer", "--target", str(target)).returncode, 0
+            )
+            res_sdis2 = run_cli("scripts", "disable", "vise_trainer", "--target", str(target))
+            self.assertEqual(res_sdis2.returncode, 2)
+            self.assertIn("already disabled", res_sdis2.stderr.lower())
+
+    def test_new_mod_with_vscode_installs_modder_kit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mod_dir = Path(tmp) / "vscode_kit_mod"
+            res = run_cli(
+                "new-mod",
+                "VsCodeKitMod",
+                "--template",
+                "luau",
+                "--out",
+                str(mod_dir),
+                "--author",
+                "Tester",
+                "--with-vscode",
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            vscode_dir = mod_dir / ".vscode"
+            self.assertTrue(vscode_dir.is_dir())
+
+            tasks_path = vscode_dir / "tasks.json"
+            schema_path = vscode_dir / "vise.ini.schema.json"
+            luau_snip = vscode_dir / "vise-luau.code-snippets"
+            cpp_snip = vscode_dir / "vise-cpp.code-snippets"
+            settings_path = vscode_dir / "settings.json"
+
+            for path in (tasks_path, schema_path, luau_snip, cpp_snip, settings_path):
+                self.assertTrue(path.is_file(), f"Missing VS Code kit file: {path}")
+
+            tasks_doc = json.loads(tasks_path.read_text(encoding="utf-8"))
+            self.assertEqual(tasks_doc.get("version"), "2.0.0")
+            labels = [t.get("label", "") for t in tasks_doc.get("tasks", [])]
+            self.assertTrue(any("Validate" in lbl for lbl in labels), labels)
+            self.assertTrue(any("Offline Luau Demo" in lbl for lbl in labels), labels)
+
+            schema_doc = json.loads(schema_path.read_text(encoding="utf-8"))
+            vise_props = schema_doc["properties"]["vise"]["properties"]
+            for key in ("tick_hz", "max_scripts", "max_source_bytes", "max_storage_bytes"):
+                self.assertIn(key, vise_props)
+
+            luau_snips = json.loads(luau_snip.read_text(encoding="utf-8"))
+            all_prefixes = {
+                p
+                for entry in luau_snips.values()
+                for p in (entry.get("prefix") if isinstance(entry.get("prefix"), list) else [entry.get("prefix")])
+            }
+            for expected_prefix in (
+                "vise-math-helpers",
+                "vise-menu-bridge",
+                "vise-storage-config",
+                "vise-native-buf",
+            ):
+                self.assertIn(expected_prefix, all_prefixes)
+
+             
+            demo_tasks = [t for t in tasks_doc.get("tasks", []) if "Offline Luau Demo" in t.get("label", "")]
+            self.assertEqual(len(demo_tasks), 1)
+            self.assertIn("--watch", demo_tasks[0].get("args", []))
+            self.assertNotIn("--scripts-dir", demo_tasks[0].get("args", []))
+            self.assertIn("${workspaceFolder}", demo_tasks[0].get("args", []))
+
+            val_tasks = [t for t in tasks_doc.get("tasks", []) if "Validate" in t.get("label", "")]
+            self.assertEqual(len(val_tasks), 1)
+            self.assertTrue(val_tasks[0]["args"][0].endswith("/scripts/vise-manage.py"))
+            self.assertFalse(val_tasks[0]["args"][0].startswith("${workspaceFolder}"))
+
+             
+            rec_settings = json.loads((Path(__file__).resolve().parent.parent / "sdk" / "vscode" / "settings.recommended.json").read_text(encoding="utf-8"))
+            mod_settings = json.loads(settings_path.read_text(encoding="utf-8"))
+            self.assertEqual(set(mod_settings.keys()), set(rec_settings.keys()))
+
+             
+            cpp_mod_dir = Path(tmp) / "vscode_kit_cpp_mod"
+            res_cpp = run_cli(
+                "new-mod",
+                "VsCodeCppMod",
+                "--template",
+                "cpp",
+                "--out",
+                str(cpp_mod_dir),
+                "--with-vscode",
+            )
+            self.assertEqual(res_cpp.returncode, 0, res_cpp.stdout + res_cpp.stderr)
+            cpp_settings = json.loads((cpp_mod_dir / ".vscode" / "settings.json").read_text(encoding="utf-8"))
+            self.assertTrue(
+                cpp_settings["luau-lsp.types.definitionFiles"][0].endswith("/sdk/luau/vise.d.luau")
+            )
+            self.assertNotEqual(cpp_settings["luau-lsp.types.definitionFiles"][0], "sdk/luau/vise.d.luau")
+
+    def test_vise_ini_luau_limits_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            win_zip = root / "win.zip"
+            self._create_windows_bundle_zip(win_zip)
+            target = root / "runner"
+            self.assertEqual(
+                run_cli("install", "--target", str(target), "--bundle", str(win_zip)).returncode,
+                0,
+            )
+
+             
+            (target / "vise.ini").write_text(
+                "[vise]\n"
+                "tick_hz = 60\n"
+                "enable_luau_watch = true\n"
+                "enable_overlay = false\n"
+                "max_scripts = 16\n"
+                "max_source_bytes = 131072\n"
+                "max_storage_bytes = 262144\n",
+                encoding="utf-8",
+            )
+            res_ok = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+            doc_ok = json.loads(res_ok.stdout)
+            checks_ok = {c["id"]: c for c in doc_ok["checks"]}
+            self.assertEqual(checks_ok["config.vise_ini"]["status"], "ok")
+
+             
+            (target / "vise.ini").write_text(
+                "[vise]\nmax_scripts = 999\n",
+                encoding="utf-8",
+            )
+            res_bad = run_cli("doctor", "--target", str(target), "--json")
+            self.assertNotEqual(res_bad.returncode, 0)
+            doc_bad = json.loads(res_bad.stdout)
+            checks_bad = {c["id"]: c for c in doc_bad["checks"]}
+            self.assertEqual(checks_bad["config.vise_ini"]["status"], "error")
+            self.assertEqual(checks_bad["config.luau_limit_clamped.max_scripts"]["status"], "warn")
+            self.assertIn("clamped to 64", checks_bad["config.luau_limit_clamped.max_scripts"]["message"])
+
+    def test_doctor_warns_on_clamped_vise_ini_luau_limits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            win_zip = root / "win.zip"
+            self._create_windows_bundle_zip(win_zip)
+            target = root / "runner"
+            self.assertEqual(
+                run_cli("install", "--target", str(target), "--bundle", str(win_zip)).returncode,
+                0,
+            )
+
+             
+            (target / "vise.ini").write_text(
+                "[vise]\n"
+                "max_scripts = 128\n"
+                "max_source_bytes = 1024\n"
+                "max_storage_bytes = 2097152\n",
+                encoding="utf-8",
+            )
+            res = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res.returncode, 1)
+            report = json.loads(res.stdout)
+            checks = {c["id"]: c for c in report["checks"]}
+            self.assertEqual(checks["config.luau_limit_clamped.max_scripts"]["status"], "warn")
+            self.assertIn("64", checks["config.luau_limit_clamped.max_scripts"]["message"])
+            self.assertEqual(checks["config.luau_limit_clamped.max_source_bytes"]["status"], "warn")
+            self.assertIn("4096", checks["config.luau_limit_clamped.max_source_bytes"]["message"])
+            self.assertEqual(checks["config.luau_limit_clamped.max_storage_bytes"]["status"], "warn")
+            self.assertIn("1048576", checks["config.luau_limit_clamped.max_storage_bytes"]["message"])
+
+            clamped = {item["key"]: item for item in report["config"]["clamped_limits"]}
+            self.assertEqual(clamped["max_scripts"]["clamped"], 64)
+            self.assertEqual(clamped["max_source_bytes"]["clamped"], 4096)
+            self.assertEqual(clamped["max_storage_bytes"]["clamped"], 1048576)
+
+    def test_doctor_checks_scripts_lib_modules_sizes_syntax_and_safety(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            win_zip = root / "win.zip"
+            self._create_windows_bundle_zip(win_zip)
+            target = root / "runner"
+            self.assertEqual(
+                run_cli("install", "--target", str(target), "--bundle", str(win_zip)).returncode,
+                0,
+            )
+
+            lib_dir = target / "scripts" / "lib"
+            (lib_dir / "util").mkdir(parents=True)
+            (lib_dir / "math_helpers.luau").write_text(
+                "local M = {}\nfunction M.clamp(v: number, lo: number, hi: number): number\n"
+                "    return if v < lo then lo elseif v > hi then hi else v\n"
+                "end\nreturn M\n",
+                encoding="utf-8",
+            )
+            (lib_dir / "util" / "vec.luau").write_text(
+                "local V = {}\nfunction V.len(x: number, y: number): number return math.sqrt(x*x + y*y) end\nreturn V\n",
+                encoding="utf-8",
+            )
+
+             
+            res_ok = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+            rep_ok = json.loads(res_ok.stdout)
+            self.assertEqual(rep_ok["status"], "healthy")
+            self.assertEqual(rep_ok["lib_dir"]["count"], 2)
+            self.assertEqual(len(rep_ok["lib_modules"]), 2)
+            self.assertTrue(all(m["syntax_ok"] and not m["over_size_limit"] for m in rep_ok["lib_modules"]))
+            checks_ok = {c["id"]: c for c in rep_ok["checks"]}
+            self.assertEqual(checks_ok["scripts.lib_modules"]["status"], "ok")
+
+             
+            (target / "vise.ini").write_text(
+                "[vise]\n"
+                "tick_hz = 60\n"
+                "enable_luau_watch = true\n"
+                "enable_overlay = false\n"
+                "max_source_bytes = 4096\n",
+                encoding="utf-8",
+            )
+            (lib_dir / "oversized.luau").write_text(
+                "local Big = {}\n-- " + ("A" * 4500) + "\nreturn Big\n",
+                encoding="utf-8",
+            )
+            (lib_dir / "unsafe_mod.luau").write_text(
+                'local _ = require("../escape")\nlocal _x = os.execute\n',
+                encoding="utf-8",
+            )
+
+            res_warn = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res_warn.returncode, 0, res_warn.stdout + res_warn.stderr)
+            rep_warn = json.loads(res_warn.stdout)
+            checks_warn = {c["id"]: c for c in rep_warn["checks"]}
+            self.assertEqual(checks_warn["lib_module.oversized.size"]["status"], "warn")
+            self.assertIn("4096", checks_warn["lib_module.oversized.size"]["message"])
+            self.assertEqual(checks_warn["lib_module.unsafe_mod.safety"]["status"], "warn")
+
+             
+            (target / "vise.ini").write_text(
+                "[vise]\n"
+                "tick_hz = 60\n"
+                "enable_luau_watch = true\n"
+                "enable_overlay = false\n"
+                "max_source_bytes = 16384\n",
+                encoding="utf-8",
+            )
+            res_raised = run_cli("doctor", "--target", str(target), "--json")
+            rep_raised = json.loads(res_raised.stdout)
+            checks_raised = {c["id"]: c for c in rep_raised["checks"]}
+            self.assertNotIn("lib_module.oversized.size", checks_raised)
+
+             
+            (lib_dir / "broken_syntax.luau").write_text(
+                "local B = {\nfunction B.bad(a, b\n    return a + b\nend\nreturn B\n",
+                encoding="utf-8",
+            )
+            res_err = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res_err.returncode, 1)
+            rep_err = json.loads(res_err.stdout)
+            self.assertEqual(rep_err["status"], "unhealthy")
+            checks_err = {c["id"]: c for c in rep_err["checks"]}
+            self.assertEqual(checks_err["lib_module.broken_syntax.syntax"]["status"], "error")
+
+    def test_diff_subcommand_markdown_json_and_fail_on_breaking(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old_nat = root / "natives_old.json"
+            new_nat_ok = root / "natives_new_ok.json"
+            new_nat_break = root / "natives_new_break.json"
+
+            old_nat.write_text(
+                json.dumps(
+                    {
+                        "schema": "vise.native_map.v1",
+                        "build": "1.0.2.1",
+                        "natives": [
+                            {"hash": "0x0000000000000001", "name": "PLAYER::GET_PLAYER_PED", "rva": "0x01000000"},
+                            {"hash": "0x0000000000000002", "name": "CLOCK::GET_CLOCK_HOURS", "rva": "0x01000100"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+             
+            new_nat_ok.write_text(
+                json.dumps(
+                    {
+                        "schema": "vise.native_map.v1",
+                        "build": "1.0.3.0",
+                        "natives": [
+                            {"hash": "0x0000000000000001", "name": "PLAYER::GET_PLAYER_PED", "rva": "0x01000200"},
+                            {"hash": "0x0000000000000002", "name": "CLOCK::GET_CLOCK_HOURS", "rva": "0x01000300"},
+                            {"hash": "0x0000000000000003", "name": "CLOCK::GET_CLOCK_MINUTES", "rva": "0x01000400"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+             
+            new_nat_break.write_text(
+                json.dumps(
+                    {
+                        "schema": "vise.native_map.v1",
+                        "build": "1.0.3.0",
+                        "natives": [
+                            {"hash": "0x0000000000000001", "name": "PLAYER::GET_PLAYER_PED", "rva": "0x01000200"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+             
+            res_ok = run_cli("diff", str(old_nat), str(new_nat_ok), "--json", "--fail-on-breaking")
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+            ok_rep = json.loads(res_ok.stdout)
+            self.assertEqual(ok_rep["schema"], "vise.profile_diff.v1")
+            self.assertEqual(ok_rep["summary"]["added"], 1)
+            self.assertEqual(ok_rep["summary"]["rva_shifted"], 2)
+            self.assertEqual(ok_rep["summary"]["breaking_changes"], 0)
+
+             
+            md_out = root / "diff.md"
+            js_out = root / "diff.json"
+            res_md = run_cli(
+                "diff",
+                str(old_nat),
+                str(new_nat_ok),
+                "--markdown-out",
+                str(md_out),
+                "--json-out",
+                str(js_out),
+            )
+            self.assertEqual(res_md.returncode, 0, res_md.stdout + res_md.stderr)
+            self.assertIn("# VISE Profile Diff Report", res_md.stdout)
+            self.assertTrue(md_out.is_file())
+            self.assertTrue(js_out.is_file())
+
+             
+            res_brk_soft = run_cli("diff", str(old_nat), str(new_nat_break), "--json")
+            self.assertEqual(res_brk_soft.returncode, 0, res_brk_soft.stdout + res_brk_soft.stderr)
+            brk_rep = json.loads(res_brk_soft.stdout)
+            self.assertEqual(brk_rep["summary"]["removed"], 1)
+            self.assertEqual(brk_rep["summary"]["breaking_changes"], 1)
+
+            res_brk_hard = run_cli(
+                "diff", str(old_nat), str(new_nat_break), "--json", "--fail-on-breaking"
+            )
+            self.assertEqual(res_brk_hard.returncode, 2)
+            self.assertEqual(json.loads(res_brk_hard.stdout)["summary"]["breaking_changes"], 1)
+
+             
+            old_prof = root / "p1.json"
+            new_prof = root / "p2.json"
+            old_prof.write_bytes(sample_profile_bytes())
+            p2 = json.loads(sample_profile_bytes().decode("utf-8"))
+            p2["build"] = "1.0.3.0"
+            p2["hooks"]["script_tick"]["prologue"] = "48 89 5C 24"
+            new_prof.write_text(json.dumps(p2), encoding="utf-8")
+
+            res_pdiff = run_cli("diff", str(old_prof), str(new_prof), "--json", "--fail-on-breaking")
+            self.assertEqual(res_pdiff.returncode, 2)
+            pdiff_rep = json.loads(res_pdiff.stdout)
+            self.assertEqual(pdiff_rep["profile_kind"], "vise.profile.v1")
+            self.assertGreaterEqual(pdiff_rep["summary"]["breaking_changes"], 1)
+
+             
+            res_missing = run_cli("diff", str(root / "nope.json"), str(old_nat), "--json")
+            self.assertEqual(res_missing.returncode, 2)
+            self.assertIn("not found", json.loads(res_missing.stdout)["error"].lower())
+
+            res_mismatch = run_cli("diff", str(old_nat), str(old_prof), "--json")
+            self.assertEqual(res_mismatch.returncode, 1)
+            self.assertIn("mismatched", json.loads(res_mismatch.stdout)["error"].lower())
+
+    def _create_full_wave3_runner(self, runner_dir: Path) -> None:
+         
+        runner_dir.mkdir(parents=True, exist_ok=True)
+        (runner_dir / "larp.exe").write_bytes(build_minimal_pe64([]))
+        (runner_dir / "xinput1_4.dll").write_bytes(build_minimal_pe64(["XInputGetState"]))
+        (runner_dir / "vise_core.dll").write_bytes(build_minimal_pe64(["vise_core_bootstrap"]))
+        (runner_dir / "vise-bundle.json").write_text(
+            json.dumps(
+                {
+                    "schema": "vise.bundle_manifest.v1",
+                    "version": "0.3.1",
+                    "platform": "windows-x64",
+                    "target_build": "1.0.2.1",
+                    "abi": "1.1",
+                    "entry_proxy": "xinput1_4.dll",
+                    "core_library": "vise_core.dll",
+                    "bundled_plugins": [
+                        "plugins/vise-luau.asi",
+                        "plugins/vise-menu.asi",
+                        "plugins/vise-mnk.asi",
+                        "plugins/vise-vfs.asi",
+                    ],
+                    "preserved_user_files": [
+                        "vise.ini",
+                        "plugins/vise-menu-settings.json",
+                        "plugins/vise-mnk.ini",
+                    ],
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (runner_dir / "vise.ini").write_text(
+            "[vise]\ntick_hz = 60\nlog_level = info\nenable_luau_watch = true\nenable_overlay = false\n",
+            encoding="utf-8",
+        )
+        (runner_dir / "profiles").mkdir(parents=True, exist_ok=True)
+        (runner_dir / "profiles" / "1.0.2.1.json").write_bytes(sample_profile_bytes())
+        (runner_dir / "profiles" / "natives.1.0.2.1.json").write_bytes(sample_natives_bytes())
+
+        plugins_dir = runner_dir / "plugins"
+        plugins_dir.mkdir(parents=True, exist_ok=True)
+        for pname in ("vise-menu.asi", "vise-vfs.asi", "vise-mnk.asi"):
+            (plugins_dir / pname).write_bytes(
+                build_minimal_pe64(["vise_plugin_init", "vise_plugin_shutdown"])
+            )
+        (plugins_dir / "vise-luau.asi").write_bytes(
+            build_minimal_pe64(
+                ["vise_plugin_init", "vise_plugin_shutdown", "vise_luau_watch_directory"]
+            )
+        )
+
+        scripts_dir = runner_dir / "scripts"
+        scripts_dir.mkdir(parents=True, exist_ok=True)
+        (scripts_dir / "vise_trainer.luau").write_text("vise.log('ok')\n", encoding="utf-8")
+
+        (runner_dir / "mods" / "common" / "data").mkdir(parents=True, exist_ok=True)
+        (runner_dir / "mods" / "common" / "data" / "handling.meta").write_text(
+            "<CHandlingDataMgr/>\n", encoding="utf-8"
+        )
+        (runner_dir / "mods" / "stream").mkdir(parents=True, exist_ok=True)
+        (runner_dir / "mods" / "stream" / "adder.zdr").write_bytes(b"RSC8" + b"\x00" * 28)
+
+    def test_doctor_wave3_healthy_disabled_missing_core_redirect_and_log_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+             
+            launcher_root = root / "CNF-Larp"
+            bin_dir = launcher_root / "bin"
+            self._create_full_wave3_runner(bin_dir)
+
+            res_ok = run_cli("doctor", str(launcher_root), "--json")
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+            rep_ok = json.loads(res_ok.stdout)
+            self.assertEqual(rep_ok["schema"], "vise.doctor.v1")
+            self.assertEqual(rep_ok["status"], "healthy")
+            self.assertTrue(rep_ok["redirected"])
+            self.assertEqual(Path(rep_ok["target"]).resolve(), bin_dir.resolve())
+            self.assertEqual(rep_ok["runner"]["executables"], ["larp.exe"])
+            self.assertTrue(rep_ok["runner"]["present"])
+            self.assertEqual(rep_ok["proxy_state"], "active")
+            self.assertTrue(rep_ok["bundle"]["present"])
+            self.assertTrue(rep_ok["bundle"]["valid"])
+            self.assertEqual(rep_ok["bundle"]["version"], "0.3.1")
+            self.assertEqual(rep_ok["bundle"]["target_build"], "1.0.2.1")
+            self.assertEqual(rep_ok["bundle"]["abi"], "1.1")
+            self.assertEqual(rep_ok["mods"]["layer1_count"], 1)
+            self.assertEqual(rep_ok["mods"]["layer2_count"], 1)
+            self.assertEqual(rep_ok["mods"]["layer2_rsc8_valid"], 1)
+            self.assertEqual(rep_ok["mods"]["layer2_non_rsc8"], 0)
+            self.assertEqual(len(rep_ok["plugins"]), 4)
+            self.assertEqual(len(rep_ok["scripts"]), 1)
+
+             
+            res_txt = run_cli("doctor", str(launcher_root))
+            self.assertEqual(res_txt.returncode, 0, res_txt.stdout + res_txt.stderr)
+            self.assertIn("Auto-redirected", res_txt.stdout)
+            self.assertIn("vise-bundle.json valid", res_txt.stdout)
+            self.assertIn("1 Layer 1 override(s), 1 Layer 2 stream asset(s)", res_txt.stdout)
+
+             
+            (bin_dir / "xinput1_4.dll").rename(bin_dir / "xinput1_4.dll.off")
+            res_off = run_cli("doctor", str(launcher_root), "--json")
+            self.assertEqual(res_off.returncode, 0, res_off.stdout + res_off.stderr)
+            rep_off = json.loads(res_off.stdout)
+            self.assertEqual(rep_off["status"], "warnings")
+            self.assertEqual(rep_off["proxy_state"], "disabled")
+            self.assertTrue(rep_off["runtime_binaries"]["xinput1_4.dll"]["disabled"])
+            checks_off = {c["id"]: c for c in rep_off["checks"]}
+            self.assertEqual(checks_off["core.xinput_proxy"]["status"], "warn")
+            self.assertIn("disabled", checks_off["core.xinput_proxy"]["message"].lower())
+             
+            (bin_dir / "xinput1_4.dll.off").rename(bin_dir / "xinput1_4.dll")
+
+             
+            (bin_dir / "vise.log").write_text(
+                "\n".join(
+                    [
+                        "[INFO] matched target image: build='1.0.2.1' executable='game_scarlett_master.exe' base=0x00007FFB10000000",
+                        "[WARN] script-thread inline hook skipped (test warning)",
+                        "[ERROR] failed to load plugin 'broken.asi': ABI mismatch",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            res_log = run_cli("doctor", str(launcher_root), "--json")
+            self.assertEqual(res_log.returncode, 1)
+            rep_log = json.loads(res_log.stdout)
+            self.assertEqual(rep_log["status"], "unhealthy")
+            self.assertEqual(len(rep_log["log"]["errors"]), 1)
+            self.assertEqual(len(rep_log["log"]["warnings"]), 1)
+            (bin_dir / "vise.log").unlink()
+
+             
+            (bin_dir / "vise_core.dll").unlink()
+            res_nocore = run_cli("doctor", str(launcher_root), "--json")
+            self.assertEqual(res_nocore.returncode, 1)
+            rep_nocore = json.loads(res_nocore.stdout)
+            self.assertEqual(rep_nocore["status"], "unhealthy")
+            self.assertFalse(rep_nocore["runtime_binaries"]["vise_core.dll"]["exists"])
+            checks_nocore = {c["id"]: c for c in rep_nocore["checks"]}
+            self.assertEqual(checks_nocore["core.runtime"]["status"], "error")
+
+    def test_mods_subcommand_layer1_layer2_rsc8_and_path_length_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            launcher_root = root / "RunnerRoot"
+            bin_dir = launcher_root / "bin"
+            bin_dir.mkdir(parents=True)
+            (bin_dir / "larp.exe").write_bytes(b"stub")
+
+             
+            (bin_dir / "mods").mkdir()
+            (bin_dir / "mods" / "README.txt").write_text("readme\n", encoding="utf-8")
+            (bin_dir / "mods" / "common" / "data").mkdir(parents=True)
+            (bin_dir / "mods" / "common" / "data" / "handling.meta").write_text("<xml/>", encoding="utf-8")
+            (bin_dir / "mods" / "Platform" / "Levels").mkdir(parents=True)
+            (bin_dir / "mods" / "Platform" / "Levels" / "World.ymap").write_bytes(b"YMAP1234")
+
+             
+            stream_dir = bin_dir / "mods" / "stream"
+            (stream_dir / "pack").mkdir(parents=True)
+            (stream_dir / "README.txt").write_text("ignored\n", encoding="utf-8")
+            (stream_dir / "notes.md").write_text("ignored\n", encoding="utf-8")
+            (stream_dir / "config.ini").write_text("ignored\n", encoding="utf-8")
+            (stream_dir / "adder.zdr").write_bytes(b"RSC8" + b"\x01\x02\x03\x04" * 16)
+            (stream_dir / "pack" / "bad_asset.ztd").write_bytes(b"NOPE" + b"\x00" * 12)
+
+             
+             
+            base_len = len(str(stream_dir).encode("utf-8"))
+            needed_bytes = max(1, 260 - base_len)
+            long_stem = "é" * ((needed_bytes // 2) + 8)
+            long_file = stream_dir / f"{long_stem}.zft"
+            long_file.write_bytes(b"RSC8" + b"\xAA" * 12)
+            self.assertGreater(len(str(long_file).encode("utf-8")), 250)
+
+            res = run_cli("mods", str(launcher_root), "--json")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            data = json.loads(res.stdout)
+            self.assertEqual(data["schema"], "vise.mods.v1")
+            self.assertTrue(data["redirected"])
+            self.assertEqual(data["summary"]["layer1_count"], 2)
+            self.assertEqual(data["summary"]["layer1_mounts"], ["common", "platform"])
+            self.assertEqual(data["summary"]["layer2_count"], 3)
+            self.assertEqual(data["summary"]["layer2_rsc8_valid"], 2)
+            self.assertEqual(data["summary"]["layer2_non_rsc8"], 1)
+            self.assertEqual(data["summary"]["layer2_long_paths"], 1)
+            self.assertEqual(data["summary"]["skipped_stream_ignored"], 3)
+
+            l1_vfs = [item["vfs_path"] for item in data["layer1"]]
+            self.assertIn("common:/data/handling.meta", l1_vfs)
+            self.assertIn("platform:/levels/world.ymap", l1_vfs)
+            self.assertTrue(all(not item["vfs_path"].startswith("stream:") for item in data["layer1"]))
+
+            l2_by_rel = {item["rel_path"]: item for item in data["layer2"]}
+            self.assertTrue(l2_by_rel["adder.zdr"]["is_rsc8"])
+            self.assertEqual(l2_by_rel["adder.zdr"]["magic_hex"], "0x38435352")
+            self.assertFalse(l2_by_rel["adder.zdr"]["path_too_long"])
+
+            self.assertFalse(l2_by_rel["pack/bad_asset.ztd"]["is_rsc8"])
+            self.assertEqual(l2_by_rel["pack/bad_asset.ztd"]["magic_hex"], "0x45504F4E")
+
+            long_entry = l2_by_rel[f"{long_stem}.zft"]
+            self.assertTrue(long_entry["is_rsc8"])
+            self.assertTrue(long_entry["path_too_long"])
+            self.assertFalse(long_entry["path_ok"])
+            self.assertGreater(long_entry["path_bytes"], 250)
+
+             
+            res_txt = run_cli("mods", str(launcher_root))
+            self.assertEqual(res_txt.returncode, 0, res_txt.stdout + res_txt.stderr)
+            self.assertIn("common:/data/handling.meta", res_txt.stdout)
+            self.assertIn("NON-RSC8", res_txt.stdout)
+            self.assertIn("PATH>250B", res_txt.stdout)
+
+    def test_toggle_subcommand_roundtrip_and_non_vise_safety_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            launcher_root = root / "IgnitionRunner"
+            bin_dir = launcher_root / "bin"
+            bin_dir.mkdir(parents=True)
+            (bin_dir / "larp.exe").write_bytes(b"stub")
+            proxy_bytes = build_minimal_pe64(["XInputGetState"])
+            (bin_dir / "xinput1_4.dll").write_bytes(proxy_bytes)
+            (bin_dir / "vise_core.dll").write_bytes(build_minimal_pe64(["vise_core_bootstrap"]))
+
+             
+            st1 = run_cli("toggle", str(launcher_root), "--status", "--json")
+            self.assertEqual(st1.returncode, 0, st1.stdout + st1.stderr)
+            st1_data = json.loads(st1.stdout)
+            self.assertEqual(st1_data["schema"], "vise.toggle.v1")
+            self.assertTrue(st1_data["redirected"])
+            self.assertEqual(st1_data["state"], "on")
+
+             
+            off1 = run_cli("toggle", str(launcher_root), "--off", "--json")
+            self.assertEqual(off1.returncode, 0, off1.stdout + off1.stderr)
+            off1_data = json.loads(off1.stdout)
+            self.assertEqual(off1_data["state"], "off")
+            self.assertTrue(off1_data["changed"])
+            self.assertFalse((bin_dir / "xinput1_4.dll").exists())
+            self.assertTrue((bin_dir / "xinput1_4.dll.off").is_file())
+
+             
+            st2 = run_cli("toggle", str(launcher_root), "--status", "--json")
+            self.assertEqual(json.loads(st2.stdout)["state"], "off")
+            off2 = run_cli("toggle", str(launcher_root), "--off", "--json")
+            self.assertEqual(off2.returncode, 0)
+            self.assertFalse(json.loads(off2.stdout)["changed"])
+
+             
+            on1 = run_cli("toggle", str(launcher_root), "--on", "--json")
+            self.assertEqual(on1.returncode, 0, on1.stdout + on1.stderr)
+            on1_data = json.loads(on1.stdout)
+            self.assertEqual(on1_data["state"], "on")
+            self.assertTrue(on1_data["changed"])
+            self.assertTrue((bin_dir / "xinput1_4.dll").is_file())
+            self.assertFalse((bin_dir / "xinput1_4.dll.off").exists())
+            self.assertEqual((bin_dir / "xinput1_4.dll").read_bytes(), proxy_bytes)
+
+             
+            (bin_dir / "xinput1_4.dll.off").write_bytes(proxy_bytes)
+            st_conf = run_cli("toggle", str(launcher_root), "--status", "--json")
+            self.assertEqual(json.loads(st_conf.stdout)["state"], "conflict")
+            on_conf = run_cli("toggle", str(launcher_root), "--on", "--json")
+            self.assertEqual(on_conf.returncode, 2)
+            self.assertIn("clobber", json.loads(on_conf.stdout)["error"].lower())
+
+             
+            non_vise_dir = root / "OtherModRunner"
+            non_vise_dir.mkdir()
+            third_party = b"THIRD_PARTY_XINPUT_DO_NOT_TOUCH"
+            (non_vise_dir / "xinput1_4.dll").write_bytes(third_party)
+
+            st_nv = run_cli("toggle", str(non_vise_dir), "--status", "--json")
+            self.assertEqual(st_nv.returncode, 0)
+            self.assertEqual(json.loads(st_nv.stdout)["state"], "non_vise")
+
+            off_nv = run_cli("toggle", str(non_vise_dir), "--off", "--json")
+            self.assertEqual(off_nv.returncode, 2)
+            self.assertIn("vise_core.dll", json.loads(off_nv.stdout)["error"])
+            self.assertEqual((non_vise_dir / "xinput1_4.dll").read_bytes(), third_party)
+            self.assertFalse((non_vise_dir / "xinput1_4.dll.off").exists())
+
+            on_nv = run_cli("toggle", str(non_vise_dir), "--on", "--json")
+            self.assertEqual(on_nv.returncode, 2)
+            self.assertIn("vise_core.dll", json.loads(on_nv.stdout)["error"])
+            self.assertEqual((non_vise_dir / "xinput1_4.dll").read_bytes(), third_party)
+
+    def test_mnk_subcommand_defaults_roundtrip_and_clamping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            launcher_root = root / "MnkRunner"
+            bin_dir = launcher_root / "bin"
+            bin_dir.mkdir(parents=True)
+            (bin_dir / "larp.exe").write_bytes(b"stub")
+            ini_path = bin_dir / "plugins" / "vise-mnk.ini"
+
+             
+            res_def = run_cli("mnk", str(launcher_root), "--json")
+            self.assertEqual(res_def.returncode, 0, res_def.stdout + res_def.stderr)
+            d_def = json.loads(res_def.stdout)
+            self.assertEqual(d_def["schema"], "vise.mnk.v1")
+            self.assertTrue(d_def["redirected"])
+            self.assertFalse(d_def["file_exists"])
+            self.assertFalse(d_def["updated"])
+            self.assertFalse(ini_path.exists())
+            self.assertTrue(d_def["config"]["enabled"])
+            self.assertAlmostEqual(d_def["config"]["sensitivity"], 1.00)
+            self.assertAlmostEqual(d_def["config"]["aim_sens_mult"], 0.60)
+            self.assertAlmostEqual(d_def["config"]["deadzone_comp"], 0.14)
+            self.assertFalse(d_def["config"]["invert_y"])
+
+             
+            res_wr = run_cli(
+                "mnk",
+                str(launcher_root),
+                "--disable",
+                "--sens",
+                "2.25",
+                "--aim-sens",
+                "0.85",
+                "--deadzone",
+                "0.20",
+                "--invert-y",
+                "true",
+                "--json",
+            )
+            self.assertEqual(res_wr.returncode, 0, res_wr.stdout + res_wr.stderr)
+            d_wr = json.loads(res_wr.stdout)
+            self.assertTrue(d_wr["file_exists"])
+            self.assertTrue(d_wr["updated"])
+            self.assertEqual(d_wr["clamped"], [])
+            self.assertTrue(ini_path.is_file())
+            ini_text = ini_path.read_text(encoding="utf-8")
+            self.assertIn("[vise-mnk]", ini_text)
+            self.assertIn("enabled = 0", ini_text)
+            self.assertIn("sensitivity = 2.25", ini_text)
+            self.assertIn("aim_sens_mult = 0.85", ini_text)
+            self.assertIn("deadzone_comp = 0.20", ini_text)
+            self.assertIn("invert_y = 1", ini_text)
+
+             
+            res_rd = run_cli("mnk", str(launcher_root), "--json")
+            self.assertEqual(res_rd.returncode, 0, res_rd.stdout + res_rd.stderr)
+            d_rd = json.loads(res_rd.stdout)
+            self.assertTrue(d_rd["file_exists"])
+            self.assertFalse(d_rd["updated"])
+            self.assertFalse(d_rd["config"]["enabled"])
+            self.assertAlmostEqual(d_rd["config"]["sensitivity"], 2.25)
+            self.assertAlmostEqual(d_rd["config"]["aim_sens_mult"], 0.85)
+            self.assertAlmostEqual(d_rd["config"]["deadzone_comp"], 0.20)
+            self.assertTrue(d_rd["config"]["invert_y"])
+
+             
+            res_part = run_cli("mnk", str(launcher_root), "--enable", "--invert-y", "false", "--json")
+            self.assertEqual(res_part.returncode, 0, res_part.stdout + res_part.stderr)
+            d_part = json.loads(res_part.stdout)
+            self.assertTrue(d_part["config"]["enabled"])
+            self.assertFalse(d_part["config"]["invert_y"])
+            self.assertAlmostEqual(d_part["config"]["sensitivity"], 2.25)
+
+             
+            res_hi = run_cli(
+                "mnk",
+                str(launcher_root),
+                "--sens",
+                "99.0",
+                "--aim-sens",
+                "5.5",
+                "--deadzone",
+                "1.5",
+                "--json",
+            )
+            self.assertEqual(res_hi.returncode, 0, res_hi.stdout + res_hi.stderr)
+            d_hi = json.loads(res_hi.stdout)
+            self.assertAlmostEqual(d_hi["config"]["sensitivity"], 5.00)
+            self.assertAlmostEqual(d_hi["config"]["aim_sens_mult"], 1.50)
+            self.assertAlmostEqual(d_hi["config"]["deadzone_comp"], 0.35)
+            self.assertEqual(len(d_hi["clamped"]), 3)
+
+             
+            res_lo = run_cli(
+                "mnk",
+                str(launcher_root),
+                "--sens",
+                "0.01",
+                "--aim-sens",
+                "-1.0",
+                "--deadzone",
+                "-0.25",
+            )
+            self.assertEqual(res_lo.returncode, 0, res_lo.stdout + res_lo.stderr)
+            self.assertIn("[CLAMPED] sensitivity", res_lo.stdout)
+            self.assertIn("sensitivity         : 0.10", res_lo.stdout)
+            self.assertIn("aim_sens_mult       : 0.15", res_lo.stdout)
+            self.assertIn("deadzone_comp       : 0.00", res_lo.stdout)
+
+    def test_doctor_validates_mnk_ini_and_menu_settings_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            win_zip = root / "win.zip"
+            self._create_windows_bundle_zip(win_zip)
+            target = root / "runner"
+            self.assertEqual(
+                run_cli("install", "--target", str(target), "--bundle", str(win_zip)).returncode,
+                0,
+            )
+
+             
+            (target / "plugins" / "vise-mnk.ini").write_text(
+                "[vise-mnk]\nenabled = 1\nsensitivity = 1.50\naim_sens_mult = 0.70\ndeadzone_comp = 0.15\n",
+                encoding="utf-8",
+            )
+            (target / "plugins" / "vise-menu-settings.json").write_text(
+                json.dumps({"schema": "vise.menu.settings.v1", "ui_scale": 1.0}) + "\n",
+                encoding="utf-8",
+            )
+            res_ok = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+            rep_ok = json.loads(res_ok.stdout)
+            self.assertEqual(rep_ok["status"], "healthy")
+            self.assertTrue(rep_ok["plugin_configs"]["vise_mnk_ini"]["ok"])
+            self.assertTrue(rep_ok["plugin_configs"]["vise_menu_settings_json"]["ok"])
+
+             
+            (target / "plugins" / "vise-mnk.ini").write_text(
+                "[vise-mnk]\nsensitivity = 9.99\nbogus_opt = 1\n",
+                encoding="utf-8",
+            )
+            (target / "plugins" / "vise-menu-settings.json").write_text(
+                "{broken json",
+                encoding="utf-8",
+            )
+            res_warn = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res_warn.returncode, 0, res_warn.stdout + res_warn.stderr)
+            rep_warn = json.loads(res_warn.stdout)
+            self.assertEqual(rep_warn["status"], "warnings")
+            self.assertEqual(len(rep_warn["plugin_configs"]["vise_mnk_ini"]["clamped"]), 1)
+            self.assertEqual(len(rep_warn["plugin_configs"]["vise_mnk_ini"]["warnings"]), 1)
+            self.assertFalse(rep_warn["plugin_configs"]["vise_menu_settings_json"]["ok"])
+
+             
+            (target / "plugins" / "vise-mnk.ini").write_text(
+                "[vise-mnk]\nsensitivity = notanumber\n",
+                encoding="utf-8",
+            )
+            res_err = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res_err.returncode, 1)
+            rep_err = json.loads(res_err.stdout)
+            self.assertEqual(rep_err["status"], "unhealthy")
+            self.assertFalse(rep_err["plugin_configs"]["vise_mnk_ini"]["ok"])
+
+    def test_doctor_v031_legacy_demos_script_context_and_log_health(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            win_zip = root / "win.zip"
+            self._create_windows_bundle_zip(win_zip)
+            target = root / "runner"
+            self.assertEqual(
+                run_cli("install", "--target", str(target), "--bundle", str(win_zip)).returncode,
+                0,
+            )
+
+             
+            res_clean = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res_clean.returncode, 0, res_clean.stdout + res_clean.stderr)
+            clean = json.loads(res_clean.stdout)
+            self.assertEqual(clean["status"], "healthy")
+            clean_checks = {c["id"]: c for c in clean["checks"]}
+            self.assertEqual(clean_checks["runtime.legacy_demos"]["status"], "ok")
+            self.assertEqual(clean_checks["profiles.script_context"]["status"], "ok")
+            self.assertEqual(clean_checks["log.runtime_health"]["status"], "ok")
+            self.assertIn("not launched", clean_checks["log.runtime_health"]["message"])
+            self.assertFalse(clean["log"]["exists"])
+            self.assertEqual(clean["log"]["runtime_faults"]["fault_count"], 0)
+
+             
+            stale = json.loads((target / "profiles" / "1.0.2.1.json").read_text(encoding="utf-8"))
+            del stale["hooks"]["script_context"]
+            (target / "profiles" / "1.0.2.1.json").write_text(
+                json.dumps(stale, indent=2) + "\n", encoding="utf-8"
+            )
+            (target / "scripts" / "reminder.luau").write_text(
+                "while true do vise.log('tick') end\n", encoding="utf-8"
+            )
+            (target / "plugins" / "hello.asi").write_bytes(
+                build_minimal_pe64(["vise_plugin_init", "vise_plugin_shutdown"])
+            )
+            (target / "vise.log").write_text(
+                "[INFO] matched target image: build='1.0.2.1' executable='game_scarlett_master.exe' base=0x1000\n"
+                "[INFO] loaded default profile settings\n",
+                encoding="utf-8",
+            )
+
+            res_warn = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res_warn.returncode, 0, res_warn.stdout + res_warn.stderr)
+            warned = json.loads(res_warn.stdout)
+            self.assertEqual(warned["status"], "warnings")
+            warn_checks = {c["id"]: c for c in warned["checks"]}
+            self.assertEqual(warn_checks["profiles.script_context"]["status"], "warn")
+            self.assertIn("pre-v0.3.1", warn_checks["profiles.script_context"]["message"])
+            self.assertIn("Install-VISE.cmd", warn_checks["profiles.script_context"]["fix"])
+            self.assertEqual(warn_checks["runtime.legacy_demos"]["status"], "warn")
+            self.assertIn("reminder.luau", warn_checks["runtime.legacy_demos"]["message"])
+            self.assertIn("hello.asi", warn_checks["runtime.legacy_demos"]["message"])
+            self.assertIn("stutter", warn_checks["runtime.legacy_demos"]["message"])
+            self.assertIn("toggle", warn_checks["runtime.legacy_demos"]["fix"])
+            self.assertEqual(warn_checks["log.runtime_health"]["status"], "ok")
+
+            res_plain = run_cli("doctor", "--target", str(target))
+            self.assertEqual(res_plain.returncode, 0, res_plain.stderr)
+            self.assertIn("WARN", res_plain.stdout)
+            self.assertIn("script_context", res_plain.stdout)
+            self.assertIn("reminder.luau", res_plain.stdout)
+
+             
+             
+            fresh = json.loads(sample_profile_bytes().decode("utf-8"))
+            fresh["hooks"]["script_context"] = {
+                "locate": [{"name": "function", "scan": "56 48 83 EC 30"}]
+            }
+            (target / "profiles" / "1.0.2.1.json").write_text(
+                json.dumps(fresh, indent=2) + "\n", encoding="utf-8"
+            )
+            (target / "scripts" / "reminder.luau").unlink()
+            (target / "plugins" / "hello.asi").unlink()
+            filler = ("[INFO] idle frame\n" * 4000).encode("utf-8")
+            payload = (
+                b"ancient fault outside the tail window\n"
+                + filler
+                + b"\xff"
+                + b"[INFO] unhandled exception in script VM\n"
+                + b"SEH fault while ticking\n"
+            )
+            self.assertGreater(len(payload), 64 * 1024)
+            (target / "vise.log").write_bytes(payload)
+
+            res_faults = run_cli("doctor", "--target", str(target), "--json")
+            self.assertEqual(res_faults.returncode, 0, res_faults.stdout + res_faults.stderr)
+            faulted = json.loads(res_faults.stdout)
+            fault_checks = {c["id"]: c for c in faulted["checks"]}
+            self.assertEqual(fault_checks["runtime.legacy_demos"]["status"], "ok")
+            self.assertEqual(fault_checks["profiles.script_context"]["status"], "ok")
+            self.assertEqual(fault_checks["log.runtime_health"]["status"], "warn")
+            self.assertEqual(faulted["log"]["runtime_faults"]["fault_count"], 2)
+            self.assertIn("SEH fault", fault_checks["log.runtime_health"]["message"])
+            self.assertNotIn("ancient fault", fault_checks["log.runtime_health"]["message"])
+            self.assertEqual(faulted["status"], "warnings")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

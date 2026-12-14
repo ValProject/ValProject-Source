@@ -1,0 +1,52 @@
+[
+  {
+    "id": "new",
+    "label": "Nouvelle partie moddée",
+    "progress": 0,
+    "note": "Progression vierge, sans sauvegarde prédéfinie."
+  },
+  {
+    "id": "unlock-all",
+    "label": "Unlock All",
+    "progress": 100,
+    "unlockAll": true,
+    "experimental": true,
+    "note": "Histoire principale terminée · complétion réglée à 100 % · arsenal et finitions compatibles pour Lucia et Jason. Certaines activités secondaires peuvent rester disponibles."
+  },
+  {
+    "id": "gone-fishing",
+    "label": "Gone Fishing",
+    "progress": 2.97,
+    "note": "Point de reprise de la sauvegarde ; ce nom ne garantit pas le début de la mission."
+  },
+  {
+    "id": "unwanted-attention",
+    "label": "Unwanted Attention",
+    "progress": 5.94,
+    "note": "Point de reprise de la sauvegarde ; ce nom ne garantit pas le début de la mission."
+  },
+  {
+    "id": "company-cars",
+    "label": "Company Cars",
+    "progress": 67.32,
+    "note": "Point de reprise de la sauvegarde ; ce nom ne garantit pas le début de la mission."
+  },
+  {
+    "id": "real-estate",
+    "label": "South Leonida Real Estate",
+    "progress": 72.27,
+    "note": "Point de reprise de la sauvegarde ; ce nom ne garantit pas le début de la mission."
+  },
+  {
+    "id": "end-of-road",
+    "label": "(Autosave) The End of the Road",
+    "progress": 65.55,
+    "note": "Point de reprise de la sauvegarde ; ce nom ne garantit pas le début de la mission."
+  },
+  {
+    "id": "progress-70",
+    "label": "Imported save",
+    "progress": 70.29,
+    "note": "Point de reprise de la sauvegarde ; ce nom ne garantit pas le début de la mission."
+  }
+]

@@ -1,0 +1,200 @@
+[
+  {
+    "key": "MoveUp",
+    "label": "Avancer / accélérer",
+    "default": "W",
+    "category": "move"
+  },
+  {
+    "key": "MoveDown",
+    "label": "Reculer / freiner",
+    "default": "S",
+    "category": "move"
+  },
+  {
+    "key": "MoveLeft",
+    "label": "Aller / tourner à gauche",
+    "default": "A",
+    "category": "move"
+  },
+  {
+    "key": "MoveRight",
+    "label": "Aller / tourner à droite",
+    "default": "D",
+    "category": "move"
+  },
+  {
+    "key": "RT",
+    "label": "Tirer",
+    "default": "Mouse1",
+    "category": "actions"
+  },
+  {
+    "key": "LT",
+    "label": "Viser",
+    "default": "Mouse2",
+    "category": "actions"
+  },
+  {
+    "key": "A",
+    "label": "Sauter / confirmer",
+    "default": "Space, Enter",
+    "category": "actions"
+  },
+  {
+    "key": "B",
+    "label": "S’accroupir / retour",
+    "default": "Ctrl, Backspace",
+    "category": "actions"
+  },
+  {
+    "key": "X",
+    "label": "Recharger / mêlée",
+    "default": "R, X",
+    "category": "actions"
+  },
+  {
+    "key": "Handbrake",
+    "label": "Frein à main",
+    "default": "Space",
+    "category": "vehicle"
+  },
+  {
+    "key": "Y",
+    "label": "Entrer / sortir du véhicule",
+    "default": "F",
+    "category": "actions"
+  },
+  {
+    "key": "LB",
+    "label": "Roue des armes",
+    "default": "Tab",
+    "category": "actions"
+  },
+  {
+    "key": "RB",
+    "label": "Se mettre à couvert",
+    "default": "Q",
+    "category": "actions"
+  },
+  {
+    "key": "LS",
+    "label": "Courir / klaxon",
+    "default": "Shift, H",
+    "category": "actions"
+  },
+  {
+    "key": "RS",
+    "label": "Regarder derrière",
+    "default": "Mouse3, C",
+    "category": "actions"
+  },
+  {
+    "key": "Camera",
+    "label": "Changer de caméra",
+    "default": "V",
+    "category": "move"
+  },
+  {
+    "key": "Focus",
+    "label": "Capacité spéciale",
+    "default": "CapsLock, Mouse4",
+    "category": "actions"
+  },
+  {
+    "key": "Menu",
+    "label": "Pause",
+    "default": "Esc",
+    "category": "menus"
+  },
+  {
+    "key": "View",
+    "label": "Carte",
+    "default": "M",
+    "category": "menus"
+  },
+  {
+    "key": "DpadUp",
+    "label": "Téléphone / haut",
+    "default": "Up, 1",
+    "category": "menus"
+  },
+  {
+    "key": "DpadDown",
+    "label": "Bas",
+    "default": "Down, 2",
+    "category": "menus"
+  },
+  {
+    "key": "DpadLeft",
+    "label": "Radio / gauche",
+    "default": "Z, Left, 3",
+    "category": "menus"
+  },
+  {
+    "key": "DpadRight",
+    "label": "Interagir / droite",
+    "default": "E, Right, 4",
+    "category": "menus"
+  },
+  {
+    "key": "RightStickMouse",
+    "label": "Souris vers stick droit",
+    "default": "Alt",
+    "category": "move"
+  },
+  {
+    "key": "DpadModifier",
+    "label": "Déplacement vers croix directionnelle",
+    "default": "none",
+    "category": "move"
+  },
+  {
+    "key": "LookUp",
+    "label": "Stick droit vers le haut",
+    "default": "I",
+    "category": "move"
+  },
+  {
+    "key": "LookDown",
+    "label": "Stick droit vers le bas",
+    "default": "K",
+    "category": "move"
+  },
+  {
+    "key": "LookLeft",
+    "label": "Stick droit vers la gauche",
+    "default": "J",
+    "category": "move"
+  },
+  {
+    "key": "LookRight",
+    "label": "Stick droit vers la droite",
+    "default": "L",
+    "category": "move"
+  },
+  {
+    "key": "VehicleLeanUp",
+    "label": "Incliner le véhicule vers l’avant",
+    "default": "Shift",
+    "category": "vehicle"
+  },
+  {
+    "key": "VehicleLeanDown",
+    "label": "Incliner le véhicule vers l’arrière",
+    "default": "Ctrl",
+    "category": "vehicle"
+  },
+  {
+    "key": "AircraftThrottle",
+    "label": "Accélérer en avion",
+    "default": "Shift",
+    "category": "vehicle"
+  },
+  {
+    "key": "AircraftBrake",
+    "label": "Freiner en avion",
+    "default": "Ctrl",
+    "category": "vehicle"
+  }
+]

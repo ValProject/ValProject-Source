@@ -1,0 +1,510 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+Usage:
+  ./scripts/package-linux-bundle.sh [options]
+
+Options:
+  --build-dir <dir>    CMake build directory (default: build)
+  --out-dir <dir>      Output directory for the .tar.gz archive (default: <build-dir>/dist)
+  --version <ver>      Bundle version (default: parsed from CMakeLists.txt; leading 'v' stripped)
+  --no-luau            Omit plugins/libvise-luau.so from the bundle
+  --no-hello           Omit optional plugins/hello.so even if built
+  -h, --help           Show this help message
+USAGE
+}
+
+die() {
+    printf 'Error: %s\n' "$1" >&2
+    exit 1
+}
+
+warn() {
+    printf 'Warning: %s\n' "$1" >&2
+}
+
+detect_cmake_version() {
+    local cmake_file="$1"
+    local ver=""
+    if [ -f "$cmake_file" ]; then
+        ver="$(sed -nE 's/^[[:space:]]*project\([[:space:]]*VISE[[:space:]]+VERSION[[:space:]]+([0-9]+(\.[0-9]+)*).*/\1/p' "$cmake_file" | head -n 1)"
+    fi
+    if [ -n "$ver" ]; then
+        printf '%s' "$ver"
+    else
+        printf '0.1.0'
+    fi
+}
+
+resolve_path() {
+    local input="$1"
+    local fallback_base="$2"
+    local candidate="$input"
+
+    case "$input" in
+        /*|[A-Za-z]:/*|[A-Za-z]:\\*)
+            ;;
+        *)
+            if [ -e "$input" ]; then
+                candidate="$(pwd -P)/$input"
+            elif [ -n "$fallback_base" ] && [ -e "${fallback_base}/${input}" ]; then
+                candidate="${fallback_base}/${input}"
+            else
+                candidate="$(pwd -P)/$input"
+            fi
+            ;;
+    esac
+
+    if [ -d "$candidate" ]; then
+        (cd "$candidate" && pwd -P)
+    else
+        local parent base abs_parent
+        parent="$(dirname "$candidate")"
+        base="$(basename "$candidate")"
+        if [ -d "$parent" ]; then
+            abs_parent="$(cd "$parent" && pwd -P)"
+            printf '%s/%s' "${abs_parent%/}" "$base"
+        else
+            printf '%s' "$candidate"
+        fi
+    fi
+}
+
+sha256_of_file() {
+    local file_path="$1"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$file_path" | awk '{print tolower($1)}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$file_path" | awk '{print tolower($1)}'
+    else
+        die "Neither 'sha256sum' nor 'shasum' is available."
+    fi
+}
+
+verify_sha256sums_file() {
+    local sums_file="$1"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum -c "$sums_file" >/dev/null
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 -c "$sums_file" >/dev/null
+    else
+        die "Neither 'sha256sum' nor 'shasum' is available."
+    fi
+}
+
+verify_elf64_x86_64() {
+    local file_path="$1"
+    local label="$2"
+    local checked=0
+
+    [ -f "$file_path" ] || die "$label not found at '$file_path'."
+    [ -s "$file_path" ] || die "$label is empty: '$file_path'."
+
+    if command -v readelf >/dev/null 2>&1; then
+        local hdr
+        hdr="$(readelf -h "$file_path" 2>&1)" || die "readelf failed on $label ('$file_path'): $hdr"
+        printf '%s\n' "$hdr" | grep -Eq 'Class:[[:space:]]+ELF64' \
+            || die "$label is not an ELF64 binary ('$file_path')."
+        printf '%s\n' "$hdr" | grep -Eq "Data:[[:space:]]+2's complement, little endian" \
+            || die "$label is not little-endian ELF64 ('$file_path')."
+        printf '%s\n' "$hdr" | grep -Eq 'Type:[[:space:]]+DYN[[:space:]]*\(' \
+            || die "$label is not an ELF shared object (DYN) ('$file_path')."
+        printf '%s\n' "$hdr" | grep -Eq 'Machine:[[:space:]]+Advanced Micro Devices X86-64' \
+            || die "$label is not x86-64 ('$file_path')."
+        checked=1
+    fi
+
+    if command -v file >/dev/null 2>&1; then
+        local finfo
+        finfo="$(file -b "$file_path" 2>&1)" || die "file(1) failed on $label ('$file_path'): $finfo"
+        printf '%s\n' "$finfo" | grep -Eq 'ELF 64-bit LSB (shared object|pie executable), x86-64' \
+            || die "$label failed ELF64 x86-64 verification: $finfo"
+        checked=1
+    fi
+
+    if [ "$checked" -eq 0 ]; then
+        die "Neither 'readelf' nor 'file' is available to verify ELF64 x86-64 headers on $label."
+    fi
+}
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
+
+BUILD_DIR="build"
+OUT_DIR=""
+VERSION=""
+INCLUDE_LUAU=1
+INCLUDE_HELLO=1
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --build-dir)
+            [ "$#" -ge 2 ] || die "Missing value for --build-dir"
+            BUILD_DIR="$2"
+            shift 2
+            ;;
+        --build-dir=*)
+            BUILD_DIR="${1#*=}"
+            shift
+            ;;
+        --out-dir)
+            [ "$#" -ge 2 ] || die "Missing value for --out-dir"
+            OUT_DIR="$2"
+            shift 2
+            ;;
+        --out-dir=*)
+            OUT_DIR="${1#*=}"
+            shift
+            ;;
+        --version)
+            [ "$#" -ge 2 ] || die "Missing value for --version"
+            VERSION="$2"
+            shift 2
+            ;;
+        --version=*)
+            VERSION="${1#*=}"
+            shift
+            ;;
+        --no-luau)
+            INCLUDE_LUAU=0
+            shift
+            ;;
+        --no-hello)
+            INCLUDE_HELLO=0
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            die "Unknown argument: $1 (use --help for usage)"
+            ;;
+    esac
+done
+
+if [ -z "$VERSION" ]; then
+    VERSION="$(detect_cmake_version "${REPO_ROOT}/CMakeLists.txt")"
+fi
+if [[ "$VERSION" =~ ^v[0-9] ]]; then
+    VERSION="${VERSION#v}"
+fi
+if [[ ! "$VERSION" =~ ^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$ ]]; then
+    die "Invalid --version '$VERSION': expected 1-64 characters from [0-9A-Za-z._-]."
+fi
+
+BUILD_ROOT="$(resolve_path "$BUILD_DIR" "$REPO_ROOT")"
+if [ -z "$OUT_DIR" ]; then
+    OUT_ROOT="${BUILD_ROOT}/dist"
+else
+    OUT_ROOT="$(resolve_path "$OUT_DIR" "")"
+fi
+
+CORE_SO="${BUILD_ROOT}/adapters/linux_preload/libvise_core.so"
+LUAU_SO="${BUILD_ROOT}/plugins/luau/libvise-luau.so"
+PROFILE_JSON="${REPO_ROOT}/profiles/1.0.2.1.json"
+NATIVES_JSON="${REPO_ROOT}/profiles/natives.1.0.2.1.json"
+LIB_DIR="${REPO_ROOT}/scripts/lib"
+HELPERS_LUAU="${LIB_DIR}/vise_helpers.luau"
+MATH_HELPERS_LUAU="${LIB_DIR}/math_helpers.luau"
+EXAMPLES_DIR="${REPO_ROOT}/scripts/examples"
+VSCODE_DIR="${REPO_ROOT}/sdk/vscode"
+LUAU_TYPES_FILE="${REPO_ROOT}/sdk/luau/vise.d.luau"
+GUIDE_MD="${REPO_ROOT}/docs/linux-runner-guide.md"
+LICENSE_FILE="${REPO_ROOT}/LICENSE"
+MANAGE_PY="${REPO_ROOT}/scripts/vise-manage.py"
+MANAGE_SH="${REPO_ROOT}/scripts/vise-manage.sh"
+MANAGE_PS1="${REPO_ROOT}/scripts/vise-manage.ps1"
+
+HELLO_SO=""
+if [ "$INCLUDE_HELLO" -eq 1 ]; then
+    for candidate in \
+        "${BUILD_ROOT}/plugins/hello-asi/hello.so" \
+        "${BUILD_ROOT}/plugins/hello-asi/libhello.so" \
+        "${BUILD_ROOT}/plugins/hello-asi/hello.asi"
+    do
+        if [ -f "$candidate" ]; then
+            HELLO_SO="$candidate"
+            break
+        fi
+    done
+    if [ -z "$HELLO_SO" ]; then
+        warn "hello-asi plugin not found under '${BUILD_ROOT}/plugins/hello-asi'; omitting plugins/hello.so."
+    fi
+fi
+
+LUAU_LICENSE=""
+if [ "$INCLUDE_LUAU" -eq 1 ]; then
+    for candidate in \
+        "${BUILD_ROOT}/_deps/vise_luau-src/LICENSE.txt" \
+        "${BUILD_ROOT}/_deps/vise_luau-src/LICENSE"
+    do
+        if [ -f "$candidate" ]; then
+            LUAU_LICENSE="$candidate"
+            break
+        fi
+    done
+fi
+
+LIB_FILES=()
+if [ -d "$LIB_DIR" ]; then
+    while IFS= read -r lib_file; do
+        [ -n "$lib_file" ] && LIB_FILES+=("$lib_file")
+    done < <(find "$LIB_DIR" -maxdepth 1 -type f -name '*.luau' | LC_ALL=C sort)
+fi
+
+EXAMPLE_FILES=()
+if [ -d "$EXAMPLES_DIR" ]; then
+    while IFS= read -r example_file; do
+        [ -n "$example_file" ] && EXAMPLE_FILES+=("$example_file")
+    done < <(find "$EXAMPLES_DIR" -maxdepth 1 -type f -name '*.luau' | LC_ALL=C sort)
+fi
+
+VSCODE_FILES=()
+if [ -d "$VSCODE_DIR" ]; then
+    while IFS= read -r vscode_file; do
+        [ -n "$vscode_file" ] && VSCODE_FILES+=("$vscode_file")
+    done < <(find "$VSCODE_DIR" -maxdepth 1 -type f | LC_ALL=C sort)
+fi
+
+MISSING=()
+[ -f "$CORE_SO" ] || MISSING+=("libvise_core.so (expected at '${CORE_SO}')")
+if [ "$INCLUDE_LUAU" -eq 1 ] && [ ! -f "$LUAU_SO" ]; then
+    MISSING+=("plugins/libvise-luau.so (expected at '${LUAU_SO}')")
+fi
+[ -f "$PROFILE_JSON" ] || MISSING+=("profiles/1.0.2.1.json (expected at '${PROFILE_JSON}')")
+[ -f "$NATIVES_JSON" ] || MISSING+=("profiles/natives.1.0.2.1.json (expected at '${NATIVES_JSON}')")
+[ -f "$HELPERS_LUAU" ] || MISSING+=("scripts/lib/vise_helpers.luau (expected at '${HELPERS_LUAU}')")
+[ -f "$MATH_HELPERS_LUAU" ] || MISSING+=("scripts/lib/math_helpers.luau (expected at '${MATH_HELPERS_LUAU}')")
+[ "${#LIB_FILES[@]}" -gt 0 ] || MISSING+=("scripts/lib/*.luau (none found in '${LIB_DIR}')")
+[ "${#EXAMPLE_FILES[@]}" -gt 0 ] || MISSING+=("scripts/examples/*.luau (none found in '${EXAMPLES_DIR}')")
+[ -f "${VSCODE_DIR}/tasks.json" ] || MISSING+=("sdk/vscode/tasks.json (expected at '${VSCODE_DIR}/tasks.json')")
+[ -f "${VSCODE_DIR}/vise.ini.schema.json" ] || MISSING+=("sdk/vscode/vise.ini.schema.json (expected at '${VSCODE_DIR}/vise.ini.schema.json')")
+[ "${#VSCODE_FILES[@]}" -gt 0 ] || MISSING+=("sdk/vscode/* (none found in '${VSCODE_DIR}')")
+[ -f "$LUAU_TYPES_FILE" ] || MISSING+=("sdk/luau/vise.d.luau (expected at '${LUAU_TYPES_FILE}')")
+[ -f "$GUIDE_MD" ] || MISSING+=("README.md (expected at '${GUIDE_MD}')")
+[ -f "$LICENSE_FILE" ] || MISSING+=("LICENSE (expected at '${LICENSE_FILE}')")
+[ -f "$MANAGE_PY" ] || MISSING+=("tools/vise-manage.py (expected at '${MANAGE_PY}')")
+[ -f "$MANAGE_SH" ] || MISSING+=("tools/vise-manage.sh (expected at '${MANAGE_SH}')")
+[ -f "$MANAGE_PS1" ] || MISSING+=("tools/vise-manage.ps1 (expected at '${MANAGE_PS1}')")
+
+if [ "${#MISSING[@]}" -gt 0 ]; then
+    printf 'Error: Missing build or repository artifact(s) for build_dir=%s:\n' "$BUILD_ROOT" >&2
+    for m in "${MISSING[@]}"; do
+        printf '  - %s\n' "$m" >&2
+    done
+    exit 1
+fi
+
+BUNDLE_NAME="VISE-Linux-Runner-Bundle-${VERSION}-linux-x64"
+ARCHIVE_PATH="${OUT_ROOT}/${BUNDLE_NAME}.tar.gz"
+TEMP_ARCHIVE=""
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vise-linux-bundle.XXXXXX")"
+
+cleanup() {
+    if [ -n "${TEMP_ARCHIVE:-}" ] && [ -f "$TEMP_ARCHIVE" ]; then
+        rm -f "$TEMP_ARCHIVE"
+    fi
+    if [ -n "${WORK_DIR:-}" ] && [ -d "$WORK_DIR" ]; then
+        rm -rf "$WORK_DIR"
+    fi
+}
+trap cleanup EXIT
+
+STAGE_DIR="${WORK_DIR}/stage"
+BUNDLE_ROOT="${STAGE_DIR}/${BUNDLE_NAME}"
+mkdir -p \
+    "${BUNDLE_ROOT}/plugins" \
+    "${BUNDLE_ROOT}/profiles" \
+    "${BUNDLE_ROOT}/scripts/lib" \
+    "${BUNDLE_ROOT}/scripts/examples"
+
+ELF_BINARIES=()
+
+copy_elf() {
+    local src="$1"
+    local rel="$2"
+    verify_elf64_x86_64 "$src" "Source binary '${rel}'"
+    cp "$src" "${BUNDLE_ROOT}/${rel}"
+    chmod 0755 "${BUNDLE_ROOT}/${rel}"
+    ELF_BINARIES+=("$rel")
+}
+
+copy_data() {
+    local src="$1"
+    local rel="$2"
+    local dest="${BUNDLE_ROOT}/${rel}"
+    mkdir -p "$(dirname "$dest")"
+    cp "$src" "$dest"
+    chmod 0644 "$dest"
+}
+
+BUNDLED_PLUGINS=()
+copy_elf "$CORE_SO" "libvise_core.so"
+if [ "$INCLUDE_LUAU" -eq 1 ]; then
+    copy_elf "$LUAU_SO" "plugins/libvise-luau.so"
+    BUNDLED_PLUGINS+=("plugins/libvise-luau.so")
+fi
+if [ -n "$HELLO_SO" ]; then
+    copy_elf "$HELLO_SO" "plugins/hello.so"
+    BUNDLED_PLUGINS+=("plugins/hello.so")
+fi
+
+copy_data "$PROFILE_JSON" "profiles/1.0.2.1.json"
+copy_data "$NATIVES_JSON" "profiles/natives.1.0.2.1.json"
+
+for lib_file in "${LIB_FILES[@]}"; do
+    base_name="$(basename "$lib_file")"
+    copy_data "$lib_file" "scripts/lib/${base_name}"
+done
+
+for example_file in "${EXAMPLE_FILES[@]}"; do
+    base_name="$(basename "$example_file")"
+    copy_data "$example_file" "scripts/examples/${base_name}"
+done
+
+for vscode_file in "${VSCODE_FILES[@]}"; do
+    base_name="$(basename "$vscode_file")"
+    copy_data "$vscode_file" "sdk/vscode/${base_name}"
+done
+copy_data "$LUAU_TYPES_FILE" "sdk/luau/vise.d.luau"
+
+cat <<'EOF' > "${BUNDLE_ROOT}/vise.ini"
+[vise]
+tick_hz = 60
+log_level = info
+poll_interval_ms = 25
+enable_luau_watch = true
+scripts_dir = scripts
+EOF
+chmod 0644 "${BUNDLE_ROOT}/vise.ini"
+
+copy_data "$GUIDE_MD" "README.md"
+copy_data "$LICENSE_FILE" "LICENSE"
+copy_data "$MANAGE_PY" "tools/vise-manage.py"
+chmod 0755 "${BUNDLE_ROOT}/tools/vise-manage.py"
+copy_data "$MANAGE_SH" "tools/vise-manage.sh"
+chmod 0755 "${BUNDLE_ROOT}/tools/vise-manage.sh"
+copy_data "$MANAGE_PS1" "tools/vise-manage.ps1"
+
+if [ -n "$LUAU_LICENSE" ]; then
+    copy_data "$LUAU_LICENSE" "licenses/Luau.txt"
+fi
+
+BUNDLED_PLUGINS_JSON="[]"
+if [ "${#BUNDLED_PLUGINS[@]}" -gt 0 ]; then
+    SORTED_PLUGINS=()
+    while IFS= read -r plugin_rel; do
+        [ -n "$plugin_rel" ] && SORTED_PLUGINS+=("$plugin_rel")
+    done < <(printf '%s\n' "${BUNDLED_PLUGINS[@]}" | LC_ALL=C sort)
+    BUNDLED_PLUGINS_JSON="["
+    for i in "${!SORTED_PLUGINS[@]}"; do
+        if [ "$i" -gt 0 ]; then
+            BUNDLED_PLUGINS_JSON+=", "
+        fi
+        BUNDLED_PLUGINS_JSON+="\"${SORTED_PLUGINS[$i]}\""
+    done
+    BUNDLED_PLUGINS_JSON+="]"
+fi
+
+cat <<EOF > "${BUNDLE_ROOT}/vise-bundle.json"
+{
+  "schema": "vise.bundle_manifest.v1",
+  "version": "${VERSION}",
+  "platform": "linux-x64",
+  "target_build": "1.0.2.1",
+  "abi": "1.1",
+  "entry_proxy": "libvise_core.so",
+  "core_library": "libvise_core.so",
+  "bundled_plugins": ${BUNDLED_PLUGINS_JSON},
+  "preserved_user_files": ["vise.ini", "plugins/vise-menu-settings.json", "plugins/vise-mnk.ini"]
+}
+EOF
+chmod 0644 "${BUNDLE_ROOT}/vise-bundle.json"
+
+EXPECTED_LIST="${WORK_DIR}/expected_files.txt"
+PAYLOAD_LIST="${WORK_DIR}/payload_files.txt"
+(
+    cd "$BUNDLE_ROOT"
+    find . -type f | sed 's|^\./||' | LC_ALL=C sort > "$PAYLOAD_LIST"
+    : > SHA256SUMS.txt
+    while IFS= read -r rel_path; do
+        [ -n "$rel_path" ] || continue
+        digest="$(sha256_of_file "$rel_path")"
+        if [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+            die "Invalid SHA-256 digest computed for '${rel_path}': '${digest}'"
+        fi
+        printf '%s  %s\n' "$digest" "$rel_path" >> SHA256SUMS.txt
+    done < "$PAYLOAD_LIST"
+    chmod 0644 SHA256SUMS.txt
+    find . -type f | sed 's|^\./||' | LC_ALL=C sort > "$EXPECTED_LIST"
+)
+
+mkdir -p "$OUT_ROOT"
+TEMP_ARCHIVE="${ARCHIVE_PATH}.tmp.$$"
+rm -f "$TEMP_ARCHIVE"
+
+tar -C "$STAGE_DIR" -czf "$TEMP_ARCHIVE" "$BUNDLE_NAME"
+
+ARCHIVE_SHA256="$(sha256_of_file "$TEMP_ARCHIVE")"
+if [[ ! "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+    die "Invalid archive SHA-256 digest: '${ARCHIVE_SHA256}'"
+fi
+
+VERIFY_DIR="${WORK_DIR}/verify"
+mkdir -p "$VERIFY_DIR"
+tar -xzf "$TEMP_ARCHIVE" -C "$VERIFY_DIR"
+
+EXTRACTED_ROOT="${VERIFY_DIR}/${BUNDLE_NAME}"
+[ -d "$EXTRACTED_ROOT" ] || die "Archive did not extract expected root directory '${BUNDLE_NAME}'."
+
+ACTUAL_LIST="${WORK_DIR}/actual_files.txt"
+(
+    cd "$EXTRACTED_ROOT"
+    find . -type f | sed 's|^\./||' | LC_ALL=C sort > "$ACTUAL_LIST"
+)
+
+if ! diff -u "$EXPECTED_LIST" "$ACTUAL_LIST" >/dev/null 2>&1; then
+    diff -u "$EXPECTED_LIST" "$ACTUAL_LIST" >&2 || true
+    die "Packaged Linux runner bundle inventory does not match expected files."
+fi
+
+(
+    cd "$EXTRACTED_ROOT"
+    verify_sha256sums_file "SHA256SUMS.txt"
+)
+
+for elf_rel in "${ELF_BINARIES[@]}"; do
+    verify_elf64_x86_64 "${EXTRACTED_ROOT}/${elf_rel}" "Packaged binary '${elf_rel}'"
+done
+
+mv -f "$TEMP_ARCHIVE" "$ARCHIVE_PATH"
+TEMP_ARCHIVE=""
+
+FINAL_ARCHIVE_SHA256="$(sha256_of_file "$ARCHIVE_PATH")"
+if [ "$FINAL_ARCHIVE_SHA256" != "$ARCHIVE_SHA256" ]; then
+    die "Final archive SHA-256 mismatch after move ('${FINAL_ARCHIVE_SHA256}' != '${ARCHIVE_SHA256}')."
+fi
+
+FILE_COUNT="$(wc -l < "$ACTUAL_LIST" | tr -d '[:space:]')"
+VERIFIED_ELFS=""
+for elf_rel in "${ELF_BINARIES[@]}"; do
+    if [ -n "$VERIFIED_ELFS" ]; then
+        VERIFIED_ELFS="${VERIFIED_ELFS}, ${elf_rel}"
+    else
+        VERIFIED_ELFS="${elf_rel}"
+    fi
+done
+
+printf 'Packaged VISE Linux runner bundle:\n'
+printf '  Archive : %s\n' "$ARCHIVE_PATH"
+printf '  Version : %s (IncludeLuau=%s, IncludeHello=%s)\n' \
+    "$VERSION" \
+    "$([ "$INCLUDE_LUAU" -eq 1 ] && printf 'true' || printf 'false')" \
+    "$([ -n "$HELLO_SO" ] && printf 'true' || printf 'false')"
+printf '  Files   : %s\n' "$FILE_COUNT"
+printf '  ELF x64 : %s\n' "$VERIFIED_ELFS"
+printf '  SHA256  : %s\n' "$FINAL_ARCHIVE_SHA256"

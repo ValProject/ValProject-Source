@@ -1,0 +1,1361 @@
+        use std::time::{Duration, Instant};
+
+use jaxe_game::settings::{Page, Target, When};
+use jaxe_gpu::overlay::{self, Band, Panel, Row, Span, Tone, perf};
+
+use crate::modules::gameinput::mnk;
+
+use super::{Pick, QUEUED, State, file, save, state};
+
+ pub const UP: u32 = 1;
+pub const DOWN: u32 = 2;
+pub const LEFT: u32 = 4;
+pub const RIGHT: u32 = 8;
+pub const CONFIRM: u32 = 0x10;
+pub const BACK: u32 = 0x20;
+pub const PREV_PAGE: u32 = 0x40;
+pub const NEXT_PAGE: u32 = 0x80;
+pub const TOGGLE: u32 = 0x100;
+ pub const FIRST_PERSON: u32 = 0x200;
+
+const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
+ const REPEAT_AFTER: Duration = Duration::from_millis(350);
+const REPEAT_EVERY: Duration = Duration::from_millis(90);
+
+const COLUMNS: u16 = 76;
+ const VISIBLE: usize = 14;
+const LABEL_AT: u16 = 2;
+const VALUE_AT: u16 = 34;
+const WHEN_AT: u16 = 60;
+ const ABOUT_ROWS: usize = 2;
+ const EFFECT_ROWS: usize = 2;
+
+const PAGE_COUNT: usize = 4;
+const TAB_PICTURE: usize = 0;
+const TAB_CONTROLS: usize = 1;
+const TAB_UNTESTED: usize = 2;
+const TAB_HUD: usize = 3;
+ const TAB_NAMES: [&str; PAGE_COUNT] = ["menu.tab.picture", "menu.tab.controls", "menu.tab.untested", "menu.tab.hud"];
+
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HudRow {
+    Mode,
+    Item(usize),
+    ShowAll,
+}
+
+fn hud_rows() -> Vec<HudRow> {
+    let mut rows = vec![HudRow::Mode];
+    rows.extend((0..perf::ITEMS.len()).map(HudRow::Item));
+    rows.push(HudRow::ShowAll);
+    rows
+}
+
+ const HUD_MODES: [(u32, &str); 4] = [
+    (1, "menu.hud.mode.compact"),
+    (2, "menu.hud.mode.full"),
+    (3, "menu.hud.mode.fps"),
+    (0, "menu.hud.mode.hidden"),
+];
+
+ const SENS_STEPS: &[f32] = &[
+    0.0004, 0.0006, 0.0008, 0.0010, 0.0012, 0.0015, 0.0020, 0.0025, 0.0030, 0.0040, 0.0050,
+    0.0070, 0.0100,
+];
+
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ControlRow {
+    Enabled,
+    Sensitivity,
+    InvertY,
+    VehicleAutoCenter,
+    MenuMouse,
+    Prompts,
+    Bind(usize),
+    ResetDefaults,
+    Restart,
+    Quit,
+}
+
+fn control_rows() -> Vec<ControlRow> {
+    let mut rows = vec![
+        ControlRow::Enabled,
+        ControlRow::Sensitivity,
+        ControlRow::InvertY,
+        ControlRow::VehicleAutoCenter,
+        ControlRow::MenuMouse,
+        ControlRow::Prompts,
+    ];
+    for i in 0..mnk::CONTROLS.len() {
+        rows.push(ControlRow::Bind(i));
+    }
+    rows.push(ControlRow::ResetDefaults);
+    rows.push(ControlRow::Restart);
+    rows.push(ControlRow::Quit);
+    rows
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Rebind {
+    control_idx: usize,
+         wait_release: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Menu {
+    open: bool,
+    page: usize,
+         cursor: [usize; PAGE_COUNT],
+    top: [usize; PAGE_COUNT],
+         edit: Option<usize>,
+         rebind: Option<Rebind>,
+         rebind_swallow: bool,
+         held: u32,
+         repeat: Option<(u32, Instant)>,
+         swallow: bool,
+         note: Option<String>,
+}
+
+ fn on_page(s: &State, page: usize) -> Vec<usize> {
+    let target = match page {
+        TAB_PICTURE => Page::Picture,
+        TAB_UNTESTED => Page::Untested,
+        _ => return Vec::new(),
+    };
+    (0..s.opts.len())
+        .filter(|&i| s.opts[i].def.page == target && !HIDDEN.contains(&s.opts[i].def.key))
+        .filter(|&i| s.opts[i].def.key != "ultrawide" || ultrawide_started())
+        .collect()
+}
+
+  fn ultrawide_started() -> bool {
+    std::env::var_os("JAXE_ULTRAWIDE_DLL").is_some_and(|p| !p.is_empty())
+}
+
+     const HIDDEN: &[&str] = &["upscaler", "frame_generation", "frame_generator", "borderless"];
+
+ fn index(pick: Pick) -> usize {
+    pick.map_or(0, |i| i + 1)
+}
+
+fn pick(index: usize) -> Pick {
+    index.checked_sub(1)
+}
+
+ pub fn is_open() -> bool {
+    state().as_ref().is_some_and(|s| s.menu.open)
+}
+
+fn nearest_sens_idx(sens: f32) -> usize {
+    SENS_STEPS
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            ((*a - sens).abs())
+                .partial_cmp(&((*b - sens).abs()))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map_or(5, |(i, _)| i)
+}
+
+ #[allow(dead_code)]
+pub fn input(held: u32, anything: bool) -> bool {
+    input_with_keys(held, anything, &[])
+}
+
+  static ASK_QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+     pub fn reset_frame(why: &'static str) {
+    static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if RUNNING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("jaxe frame reset".into()).spawn(move || {
+        for step in 0..2 {
+            {
+                let mut g = state();
+                let Some(s) = g.as_mut() else { break };
+                let Some(o) = s.opts.iter().position(|o| o.def.key == "taa") else { break };
+                let n = s.opts[o].def.choices.len();
+                if step == 0 {
+                    let now = s.opts[o].wanted;
+                    REST.store(now.map_or(usize::MAX, |i| i), std::sync::atomic::Ordering::Relaxed);
+                    tracing::info!(why, "settings: frame reset asked (taa toggled and put back)");
+                    change(s, o, Some(now.map_or(0, |i| (i + 1) % n)));
+                } else {
+                    let back = REST.load(std::sync::atomic::Ordering::Relaxed);
+                    change(s, o, if back == usize::MAX { None } else { Some(back) });
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        RUNNING.store(false, std::sync::atomic::Ordering::Release);
+    });
+}
+ static REST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+
+  pub fn reset_test_thread() {
+    let Some(secs) = std::env::var("JAXE_RESET_AT_S").ok().and_then(|v| v.trim().parse::<u64>().ok()) else { return };
+    let _ = std::thread::Builder::new().name("jaxe reset test".into()).spawn(move || {
+        std::thread::sleep(Duration::from_secs(secs));
+        for step in 0..2 {
+            {
+                let mut g = state();
+                let Some(s) = g.as_mut() else { return };
+                let Some(o) = s.opts.iter().position(|o| o.def.key == "taa") else { return };
+                let now = s.opts[o].wanted;
+                let n = s.opts[o].def.choices.len();
+                let to = if step == 0 { Some(now.map_or(0, |i| (i + 1) % n)) } else { None };
+                tracing::info!(step, "settings: reset test toggles taa (JAXE_RESET_AT_S)");
+                change(s, o, to);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+}
+
+pub fn ask_quit() {
+    ASK_QUIT.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+   pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
+    let mut guard = state();
+    let Some(s) = guard.as_mut() else {
+        return false;
+    };
+    if ASK_QUIT.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        let rows = control_rows();
+        if let Some(at) = rows.iter().position(|&r| r == ControlRow::Quit) {
+            s.menu.open = true;
+            super::set_menu_open(true);
+            s.menu.swallow = false;
+            s.menu.page = TAB_CONTROLS;
+            s.menu.cursor[TAB_CONTROLS] = at;
+            s.menu.edit = Some(1);
+            s.menu.rebind = None;
+            s.menu.held = held;
+            s.menu.note = Some("Quit to Desktop? Confirm to quit, Back to stay.".to_owned());
+            keep_cursor_in_view(s);
+            show(s);
+            tracing::info!("pause menu: Quit to Desktop chosen; asking to quit");
+            return true;
+        }
+    }
+    if s.menu.open
+        && let Some(mut rb) = s.menu.rebind
+    {
+        if rb.wait_release {
+            let _ = mnk::take_rebind_mouse_vk();
+            if !anything {
+                rb.wait_release = false;
+                s.menu.rebind = Some(rb);
+            }
+            s.menu.held = held;
+            return true;
+        }
+        let mouse_vk = mnk::take_rebind_mouse_vk();
+        let key_vk = raw_vks
+            .iter()
+            .copied()
+            .find(|&vk| vk != 0x79).map(mnk::physical_binding_vk);  
+        if let Some(vk) = mouse_vk.or(key_vk) {
+            s.menu.rebind = None;
+            mnk::set_capturing_rebind(false);
+            s.menu.rebind_swallow = true;
+            s.menu.held = held;
+            let meta = mnk::CONTROLS[rb.control_idx];
+            if vk == 0x1B {
+                s.menu.note = Some("Rebind cancelled.".to_owned());
+            } else if vk == 0x2E {
+                match mnk::update(|b| {
+                    b.set_keys_for(meta.key, Vec::new());
+                }) {
+                    Ok(path) => {
+                        s.menu.note = Some(format!(
+                            "Cleared {} (saved to {}).",
+                            meta.label,
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        ));
+                    }
+                    Err(e) => {
+                        s.menu.note = Some(format!("Cleared {} (save failed: {e}).", meta.label));
+                    }
+                }
+            } else {
+                match mnk::rebind_control(meta.key, vk) {
+                    Ok((name, path)) => {
+                        println!(
+                            "mnk            rebound {} -> {} (written to {})",
+                            meta.key,
+                            name,
+                            path.display()
+                        );
+                        s.menu.note = Some(format!(
+                            "Bound {} -> {name} (saved to {}).",
+                            meta.label,
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        ));
+                    }
+                    Err(e) => {
+                        s.menu.note = Some(format!(
+                            "Modification de {} non appliquée : enregistrement impossible ({e}).",
+                            meta.label
+                        ));
+                    }
+                }
+            }
+            show(s);
+        }
+        return true;
+    }
+
+    if s.menu.open && s.menu.rebind_swallow {
+        let _ = mnk::take_rebind_mouse_vk();
+        if !anything {
+            s.menu.rebind_swallow = false;
+            s.menu.held = 0;
+        } else {
+            s.menu.held = held;
+        }
+        return true;
+    }
+
+    let pressed = held & !s.menu.held;
+    s.menu.held = held;
+    if pressed & FIRST_PERSON != 0
+        && let Some(o) = s.opts.iter().position(|o| o.def.target == Target::FirstPerson)
+    {
+        change(s, o, Some(usize::from(!crate::firstperson::on())));
+        if s.menu.open {
+            show(s);
+        }
+    }
+    if pressed & TOGGLE != 0 {
+        if s.menu.open {
+            close(s);
+        } else {
+            s.menu.open = true;
+            super::set_menu_open(true);
+            s.menu.swallow = false;
+            show(s);
+        }
+        return true;
+    }
+    if !s.menu.open {
+        if s.menu.swallow && anything {
+            return true;
+        }
+        s.menu.swallow = false;
+        return false;
+    }
+    let now = Instant::now();
+    let mut act = pressed;
+    match s.menu.repeat {
+        _ if pressed & DIRECTIONS != 0 => {
+            let d = pressed & DIRECTIONS;
+            s.menu.repeat = Some((d & d.wrapping_neg(), now + REPEAT_AFTER));
+        }
+        Some((d, _)) if held & d == 0 => s.menu.repeat = None,
+        Some((d, at)) if now >= at => {
+            act |= d;
+            s.menu.repeat = Some((d, now + REPEAT_EVERY));
+        }
+        _ => {}
+    }
+    if act != 0 {
+        act_on(s, act);
+        if s.menu.open {
+            show(s);
+        }
+    }
+    true
+}
+
+fn close(s: &mut State) {
+    s.menu.open = false;
+    super::set_menu_open(false);
+    s.menu.edit = None;
+    s.menu.rebind = None;
+    s.menu.rebind_swallow = false;
+    mnk::set_capturing_rebind(false);
+    s.menu.repeat = None;
+    s.menu.note = None;
+    s.menu.swallow = true;
+    overlay::hide();
+}
+
+fn keep_cursor_in_view(s: &mut State) {
+    let page = s.menu.page;
+    let at = s.menu.cursor[page];
+    let top = &mut s.menu.top[page];
+    if at < *top {
+        *top = at;
+    } else if at >= *top + VISIBLE {
+        *top = at + 1 - VISIBLE;
+    }
+}
+
+fn act_on(s: &mut State, act: u32) {
+    let page = s.menu.page;
+    if page == TAB_CONTROLS {
+        act_on_controls(s, act);
+        return;
+    }
+    if page == TAB_HUD {
+        act_on_hud(s, act);
+        return;
+    }
+    let list = on_page(s, page);
+    let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
+    let Some(&o) = list.get(at) else { return };
+    s.menu.note = None;
+    if let Some(e) = s.menu.edit {
+        let n = s.opts[o].def.choices.len() + 1;
+        if act & (UP | LEFT) != 0 {
+            s.menu.edit = Some((e + n - 1) % n);
+        } else if act & (DOWN | RIGHT) != 0 {
+            s.menu.edit = Some((e + 1) % n);
+        } else if act & CONFIRM != 0 {
+            s.menu.edit = None;
+            change(s, o, pick(e));
+        } else if act & BACK != 0 {
+            s.menu.edit = None;
+        }
+        return;
+    }
+    if act & UP != 0 {
+        s.menu.cursor[page] = (at + list.len() - 1) % list.len();
+    } else if act & DOWN != 0 {
+        s.menu.cursor[page] = (at + 1) % list.len();
+    } else if act & (LEFT | PREV_PAGE) != 0 {
+        s.menu.page = (page + PAGE_COUNT - 1) % PAGE_COUNT;
+    } else if act & (RIGHT | NEXT_PAGE) != 0 {
+        s.menu.page = (page + 1) % PAGE_COUNT;
+    } else if act & CONFIRM != 0 {
+        match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
+            Some(var) => {
+                s.menu.note = Some(jaxe_core::i18n::format("menu.note.fixed_by_env", &[&var]));
+            }
+            None => s.menu.edit = Some(index(s.opts[o].wanted)),
+        }
+    } else if act & BACK != 0 {
+        close(s);
+        return;
+    }
+    keep_cursor_in_view(s);
+}
+
+fn control_choice_count(row: ControlRow) -> usize {
+    match row {
+        ControlRow::Enabled | ControlRow::InvertY | ControlRow::MenuMouse | ControlRow::Quit | ControlRow::Restart => 2,
+        ControlRow::VehicleAutoCenter | ControlRow::Prompts => 3,
+        ControlRow::ResetDefaults => 4,
+        ControlRow::Sensitivity => SENS_STEPS.len(),
+        ControlRow::Bind(_) => 0,
+    }
+}
+
+fn control_current_edit_idx(row: ControlRow) -> usize {
+    let b = mnk::current();
+    match row {
+        ControlRow::Enabled => usize::from(b.enabled),
+        ControlRow::Sensitivity => nearest_sens_idx(b.mouse_sensitivity),
+        ControlRow::InvertY => usize::from(b.invert_y),
+        ControlRow::VehicleAutoCenter => b.vehicle_auto_center.to_index(),
+        ControlRow::MenuMouse => usize::from(b.menu_mouse),
+        ControlRow::Prompts => b.prompts.to_index(),
+        ControlRow::ResetDefaults => 0,  
+        ControlRow::Quit | ControlRow::Restart => 0,
+        ControlRow::Bind(_) => 0,
+    }
+}
+
+fn control_edit_choice_text(row: ControlRow, idx: usize) -> String {
+    match row {
+        ControlRow::Enabled | ControlRow::InvertY | ControlRow::MenuMouse => {
+            if idx == 0 {
+                "off".to_owned()
+            } else {
+                "on".to_owned()
+            }
+        }
+        ControlRow::VehicleAutoCenter => mnk::AutoCenterMode::from_index(idx)
+            .display_label()
+            .to_owned(),
+        ControlRow::Prompts => mnk::PromptMode::from_index(idx).as_str().to_owned(),
+        ControlRow::Sensitivity => format!("{:.4}", SENS_STEPS[idx.min(SENS_STEPS.len() - 1)]),
+        ControlRow::Quit => if idx == 1 { "quit now".to_owned() } else { "cancel".to_owned() },
+        ControlRow::Restart => {
+            jaxe_core::i18n::text(if idx == 1 { "menu.restart.now" } else { "menu.restart.cancel" }).to_owned()
+        }
+        ControlRow::ResetDefaults => match idx {
+            1 => "Standard".to_owned(),
+            2 => "Standard FPS".to_owned(),
+            3 => "every setting to default".to_owned(),
+            _ => "cancel".to_owned(),
+        },
+        ControlRow::Bind(_) => String::new(),
+    }
+}
+
+fn apply_control_edit(s: &mut State, row: ControlRow, idx: usize) {
+    if row == ControlRow::Restart {
+        if idx == 1 {
+            match restart_through_launcher() {
+                Ok(()) => crate::modules::lifecycle::end_title("restart from the menu", Box::new(|| {})),
+                Err(why) => {
+                    tracing::warn!(why = %why, "menu: the game could not be started again");
+                    s.menu.note = Some(jaxe_core::i18n::format("menu.restart.failed", &[&why]));
+                }
+            }
+        }
+        return;
+    }
+    if row == ControlRow::Quit {
+        if idx == 1 {
+            crate::modules::lifecycle::end_title("quit from the menu", Box::new(|| {}));
+        }
+        return;
+    }
+    if row == ControlRow::ResetDefaults && idx == 3 {
+        for o in 0..s.opts.len() {
+            change(s, o, None);
+        }
+        let _ = mnk::reset_defaults();
+        crate::mousehook::sync_vehicle_auto_center_from_env();
+        println!("settings       menu: every setting and control back to its default");
+        return;
+    }
+    let res = match row {
+        ControlRow::Quit | ControlRow::Restart => return,
+        ControlRow::Enabled => {
+            let on = idx != 0;
+            mnk::update(|b| b.enabled = on).map(|p| format!("Mouse & keyboard -> {} ({})", if on { "on" } else { "off" }, p.file_name().unwrap_or_default().to_string_lossy()))
+        }
+        ControlRow::Sensitivity => {
+            let sens = SENS_STEPS[idx.min(SENS_STEPS.len() - 1)];
+            mnk::update(|b| b.mouse_sensitivity = sens).map(|p| format!("Mouse sensitivity -> {sens:.4} ({})", p.file_name().unwrap_or_default().to_string_lossy()))
+        }
+        ControlRow::InvertY => {
+            let on = idx != 0;
+            mnk::update(|b| b.invert_y = on).map(|p| format!("Invert mouse Y -> {} ({})", if on { "on" } else { "off" }, p.file_name().unwrap_or_default().to_string_lossy()))
+        }
+        ControlRow::VehicleAutoCenter => {
+            let mode = mnk::AutoCenterMode::from_index(idx);
+            crate::mousehook::set_vehicle_auto_center_mode(mode);
+            mnk::update(|b| b.vehicle_auto_center = mode).map(|p| {
+                format!(
+                    "Vehicle auto-center -> {} ({})",
+                    mode.display_label(),
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                )
+            })
+        }
+        ControlRow::MenuMouse => {
+            let on = idx != 0;
+            mnk::update(|b| b.menu_mouse = on).map(|p| format!("Menu & map mouse -> {} ({})", if on { "on" } else { "off" }, p.file_name().unwrap_or_default().to_string_lossy()))
+        }
+        ControlRow::Prompts => {
+            let mode = mnk::PromptMode::from_index(idx);
+            mnk::update(|b| b.prompts = mode).map(|p| {
+                format!(
+                    "Button prompts -> {} (next start; {})",
+                    mode.as_str(),
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                )
+            })
+        }
+        ControlRow::ResetDefaults => match idx {
+            1 => match mnk::reset_defaults() {
+                Ok(p) => {
+                    crate::mousehook::sync_vehicle_auto_center_from_env();
+                    Ok(format!(
+                        "Reset all controls to Standard PC defaults ({}).",
+                        p.file_name().unwrap_or_default().to_string_lossy()
+                    ))
+                }
+                Err(e) => Err(e),
+            },
+            2 => match mnk::reset_standard_fps() {
+                Ok(p) => {
+                    crate::mousehook::sync_vehicle_auto_center_from_env();
+                    Ok(format!(
+                        "Applied Standard FPS preset (LS=Shift, A=Ctrl,Enter; {}).",
+                        p.file_name().unwrap_or_default().to_string_lossy()
+                    ))
+                }
+                Err(e) => Err(e),
+            },
+            _ => return,
+        },
+        ControlRow::Bind(_) => return,
+    };
+    match res {
+        Ok(msg) => {
+            println!("mnk            menu: {msg}");
+            s.menu.note = Some(msg);
+        }
+        Err(e) => {
+            s.menu.note = Some(format!("Modification non appliquée : enregistrement impossible ({e})."));
+        }
+    }
+}
+
+fn act_on_controls(s: &mut State, act: u32) {
+    let rows = control_rows();
+    let at = s.menu.cursor[TAB_CONTROLS].min(rows.len().saturating_sub(1));
+    let Some(&cur) = rows.get(at) else { return };
+    s.menu.note = None;
+
+    if let Some(e) = s.menu.edit {
+        let n = control_choice_count(cur);
+        if act & (UP | LEFT) != 0 {
+            s.menu.edit = Some((e + n - 1) % n);
+        } else if act & (DOWN | RIGHT) != 0 {
+            s.menu.edit = Some((e + 1) % n);
+        } else if act & CONFIRM != 0 {
+            s.menu.edit = None;
+            apply_control_edit(s, cur, e);
+        } else if act & BACK != 0 {
+            s.menu.edit = None;
+        }
+        return;
+    }
+
+    if act & UP != 0 {
+        s.menu.cursor[TAB_CONTROLS] = (at + rows.len() - 1) % rows.len();
+    } else if act & DOWN != 0 {
+        s.menu.cursor[TAB_CONTROLS] = (at + 1) % rows.len();
+    } else if act & (LEFT | PREV_PAGE) != 0 {
+        s.menu.page = (TAB_CONTROLS + PAGE_COUNT - 1) % PAGE_COUNT;
+    } else if act & (RIGHT | NEXT_PAGE) != 0 {
+        s.menu.page = (TAB_CONTROLS + 1) % PAGE_COUNT;
+    } else if act & CONFIRM != 0 {
+        match cur {
+            ControlRow::Bind(control_idx) => {
+                mnk::set_capturing_rebind(true);
+                let _ = mnk::take_rebind_mouse_vk();
+                s.menu.rebind = Some(Rebind {
+                    control_idx,
+                    wait_release: true,
+                });
+                s.menu.note = Some(
+                    "Press any key, mouse button, or scroll wheel (Esc cancels, Del clears)."
+                        .to_owned(),
+                );
+            }
+            _ => {
+                s.menu.edit = Some(control_current_edit_idx(cur));
+            }
+        }
+    } else if act & BACK != 0 {
+        close(s);
+        return;
+    }
+    keep_cursor_in_view(s);
+}
+
+  fn change(s: &mut State, o: usize, to: Pick) {
+    let opt = &mut s.opts[o];
+    if opt.wanted == to {
+        return;
+    }
+    let (was, def) = (opt.text(opt.wanted), opt.def);
+    opt.wanted = to;
+    let text = to.map_or("default", |i| def.choices[i].text);
+    s.file.set(def.key, text, def.page);
+    let saved = match save(&s.path, &s.file.text()) {
+        Ok(()) => format!("written to {}", s.path.display()),
+        Err(e) => format!("not written to {} ({e})", s.path.display()),
+    };
+    if let Target::Field { at: super::FRAME_RATE_AT, .. } = def.target {
+        jaxe_gpu::frame::ask_cap(to.map(|i| def.choices[i].value.round() as u32));
+    }
+    let opt = &mut s.opts[o];
+    let when = match opt.when(s.live) {
+        w @ (When::Now | When::Reset) if !def.target.in_block() => {
+            opt.running = to;
+            super::ours(def.target, to.map(|i| def.choices[i].value));
+            if w == When::Now {
+                "at once, by the layer"
+            } else {
+                "at the title's frame reset, which the layer asks for"
+            }
+            .to_owned()
+        }
+        w @ (When::Now | When::Reset) => {
+            opt.queued = Some(to);
+            QUEUED.store(true, std::sync::atomic::Ordering::Release);
+            if w == When::Now {
+                "at once"
+            } else {
+                "at once, by the title's frame reset"
+            }
+            .to_owned()
+        }
+        When::Start(why) => format!("at the next start ({why})"),
+    };
+    println!(
+        "settings       menu: {} {} -> {}, {when}; {saved}",
+        def.key,
+        was,
+        opt.text(to)
+    );
+}
+
+ fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    let mut col = 0usize;
+    let mut is_first_word = true;
+    for word in text.split_whitespace() {
+        let word_w = jaxe_core::i18n::display_width(word);
+        let need_space = usize::from(!is_first_word && col > 0);
+        if col > 0 && col + need_space + word_w <= width {
+            let line = lines.last_mut().expect("one line at least");
+            if need_space > 0 {
+                line.push(' ');
+                col += 1;
+            }
+            line.push_str(word);
+            col += word_w;
+        } else if word_w <= width {
+            if col > 0 {
+                lines.push(String::new());
+            }
+            let line = lines.last_mut().expect("one line at least");
+            line.push_str(word);
+            col = word_w;
+        } else {
+            if col > 0 && need_space > 0 {
+                let first_cw = word.chars().next().map_or(1, jaxe_core::i18n::char_width);
+                if col + 1 + first_cw <= width {
+                    lines.last_mut().expect("one line at least").push(' ');
+                    col += 1;
+                } else {
+                    lines.push(String::new());
+                    col = 0;
+                }
+            }
+            for ch in word.chars() {
+                let cw = jaxe_core::i18n::char_width(ch);
+                if col > 0 && col + cw > width {
+                    lines.push(String::new());
+                    col = 0;
+                }
+                lines.last_mut().expect("one line at least").push(ch);
+                col += cw;
+            }
+        }
+        is_first_word = false;
+    }
+    lines
+}
+
+fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
+    Span {
+        column,
+        text: text.into(),
+        tone,
+    }
+}
+
+fn row(band: Band, spans: Vec<Span>) -> Row {
+    Row { band, spans }
+}
+
+fn rule() -> Row {
+    row(Band::Rule, Vec::new())
+}
+
+fn when_text(when: When) -> (&'static str, Tone) {
+    match when {
+        When::Now => (jaxe_core::i18n::text("menu.when.now"), Tone::Now),
+        When::Reset => (jaxe_core::i18n::text("menu.when.reset"), Tone::Now),
+        When::Start(_) => (jaxe_core::i18n::text("menu.when.start"), Tone::Later),
+    }
+}
+
+fn setting_label(def: &jaxe_game::settings::Setting) -> &str {
+    let key = format!("setting.{}.label", def.key);
+    jaxe_core::i18n::lookup(&key).unwrap_or(def.label)
+}
+
+fn setting_about(def: &jaxe_game::settings::Setting) -> &str {
+    let key = format!("setting.{}.about", def.key);
+    jaxe_core::i18n::lookup(&key).unwrap_or(def.about)
+}
+
+fn title_row(page: usize) -> Row {
+    let heading = jaxe_core::i18n::text("menu.title");
+    let mut title = vec![span(1, heading, Tone::Heading)];
+    let names: Vec<String> = TAB_NAMES
+        .iter()
+        .enumerate()
+        .map(|(i, key)| {
+            let name = jaxe_core::i18n::text(key);
+            if i == page { format!("[{name}]") } else { format!(" {name} ") }
+        })
+        .collect();
+    let width = |text: &str| jaxe_core::i18n::display_width(text) as u16;
+    let total: u16 = names.iter().map(|t| width(t) + 1).sum();
+    let mut column = COLUMNS.saturating_sub(total + 1).max(width(heading) + 3);
+    for (i, text) in names.into_iter().enumerate() {
+        let tone = if i == page { Tone::Value } else { Tone::Dim };
+        let next = column + width(&text) + 1;
+        title.push(span(column, text, tone));
+        column = next;
+    }
+    row(Band::Title, title)
+}
+
+fn control_row_info(item: ControlRow) -> (&'static str, String, &'static str, &'static str) {
+    let b = mnk::current();
+    let on_off = |v: bool| if v { "on".to_owned() } else { "off".to_owned() };
+    match item {
+        ControlRow::Enabled => (
+            "Mouse & keyboard",
+            on_off(b.enabled),
+            "now",
+            "Enable native 1:1 mouse aiming, map/menu mouse, and custom keybindings (controllers still work).",
+        ),
+        ControlRow::Sensitivity => (
+            "Mouse sensitivity",
+            format!("{:.4}", b.mouse_sensitivity),
+            "now",
+            "Native 1:1 mouse aiming speed (also live-adjustable in-game with [ and ] keys).",
+        ),
+        ControlRow::InvertY => (
+            "Invert mouse Y",
+            on_off(b.invert_y),
+            "now",
+            "Invert vertical camera mouse movement.",
+        ),
+        ControlRow::VehicleAutoCenter => (
+            "Vehicle auto-center",
+            b.vehicle_auto_center.display_label().to_owned(),
+            "now",
+            "Auto-center driving camera: auto (after 1.5s idle, PC default), on (always), or off (F8 cycles).",
+        ),
+        ControlRow::MenuMouse => (
+            "Menu & map mouse",
+            on_off(b.menu_mouse),
+            "now",
+            "Enable mouse hover/click in pause & shop menus and drag/zoom on the map.",
+        ),
+        ControlRow::Prompts => (
+            "Button prompts",
+            b.prompts.as_str().to_owned(),
+            "next start",
+            "On-screen HUD/menu button icons: auto (keycaps when MnK is on), keyboard, or stock xbox.",
+        ),
+        ControlRow::Bind(i) => {
+            let m = mnk::CONTROLS[i];
+            (m.label, mnk::format_binding(m.key), "rebind", m.about)
+        }
+        ControlRow::Restart => (
+            jaxe_core::i18n::text("menu.restart.label"),
+            jaxe_core::i18n::text("menu.restart.choose").to_owned(),
+            "action",
+            jaxe_core::i18n::text("menu.restart.about"),
+        ),
+        ControlRow::Quit => (
+            "Quit to desktop",
+            "choose...".to_owned(),
+            "action",
+            "Ends the game cleanly (as closing the window does): pick 'quit now' and confirm.",
+        ),
+        ControlRow::ResetDefaults => (
+            "Reset / Preset",
+            "choose...".to_owned(),
+            "action",
+            "Reset the controls to Standard PC defaults, apply the Standard FPS preset (LS=Shift, A=Ctrl), or put every setting (graphics too) back to its default.",
+        ),
+    }
+}
+
+fn show_controls(s: &State) {
+    let list = control_rows();
+    let at = s.menu.cursor[TAB_CONTROLS].min(list.len().saturating_sub(1));
+    let top = s.menu.top[TAB_CONTROLS];
+    let mut rows = Vec::new();
+    rows.push(title_row(TAB_CONTROLS));
+    rows.push(row(
+        Band::Plain,
+        vec![
+            span(
+                1,
+                "Live MnK settings (use Standard controls in the title's settings).",
+                Tone::Dim,
+            ),
+            span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
+        ],
+    ));
+    rows.push(rule());
+
+    for slot in 0..VISIBLE {
+        let Some(&item) = list.get(top + slot) else {
+            rows.push(row(Band::Plain, Vec::new()));
+            continue;
+        };
+        let selected = top + slot == at;
+        let (label, value, tag, _) = control_row_info(item);
+        let label_tone = if selected { Tone::Heading } else { Tone::Text };
+        let mut spans = vec![span(LABEL_AT, label, label_tone)];
+        let tag_tone = if tag == "next start" {
+            Tone::Later
+        } else {
+            Tone::Now
+        };
+        if selected && s.menu.rebind.is_some() {
+            spans.push(span(VALUE_AT, "[ Press key / mouse... ]", Tone::Later));
+            spans.push(span(WHEN_AT, "listening", Tone::Later));
+        } else if selected && let Some(e) = s.menu.edit {
+            spans.push(span(
+                VALUE_AT,
+                format!("< {} >", control_edit_choice_text(item, e)),
+                Tone::Value,
+            ));
+            spans.push(span(WHEN_AT, tag, tag_tone));
+        } else {
+            spans.push(span(VALUE_AT, value, Tone::Value));
+            spans.push(span(WHEN_AT, tag, tag_tone));
+        }
+        rows.push(row(
+            if selected { Band::Selected } else { Band::Plain },
+            spans,
+        ));
+    }
+
+    rows.push(rule());
+    let selected_about = list.get(at).map(|&item| control_row_info(item).3).unwrap_or("");
+    let mut about = wrap(selected_about, (COLUMNS - 2) as usize);
+    about.resize(ABOUT_ROWS, String::new());
+    for line in about.into_iter().take(ABOUT_ROWS) {
+        rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
+    }
+
+    let effect_text = if s.menu.rebind.is_some() {
+        "Press any keyboard key, mouse button (Mouse1-Mouse5), or scroll wheel. Esc cancels; Delete clears.".to_owned()
+    } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
+        format!(
+            "Default: {}. Takes effect immediately and saves to bindings.ini.",
+            mnk::CONTROLS[i].default_text
+        )
+    } else {
+        "Takes effect immediately and saves to bindings.ini. Hotkeys: F8 auto-center, F11 lock, [/] sens.".to_owned()
+    };
+    let mut effect = wrap(&effect_text, (COLUMNS - 2) as usize);
+    effect.resize(EFFECT_ROWS, String::new());
+    for line in effect.into_iter().take(EFFECT_ROWS) {
+        rows.push(row(
+            Band::Plain,
+            vec![span(
+                1,
+                line,
+                if s.menu.rebind.is_some() {
+                    Tone::Later
+                } else {
+                    Tone::Now
+                },
+            )],
+        ));
+    }
+
+    let max_status = (COLUMNS - 2) as usize;
+    let mut status = s
+        .menu
+        .note
+        .clone()
+        .unwrap_or_else(|| format!("File: {}", mnk::bindings_path().display()));
+    if status.len() > max_status {
+        let keep = max_status.saturating_sub(3);
+        let tail: String = status
+            .chars()
+            .rev()
+            .take(keep)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        status = format!("...{tail}");
+    }
+    rows.push(row(Band::Plain, vec![span(1, status, Tone::Later)]));
+    rows.push(rule());
+    let hints = if s.menu.rebind.is_some() {
+        "Press new key / mouse button / wheel   Esc cancel   Delete clear"
+    } else if s.menu.edit.is_some() {
+        "Left/Right choose   A/Enter set   B/Esc cancel"
+    } else {
+        "Up/Down move  Left/Right tab  Enter edit/rebind  Esc close  F10 hide"
+    };
+    rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
+    overlay::show(Panel {
+        columns: COLUMNS,
+        rows,
+    });
+}
+
+ fn show(s: &State) {
+    let page = s.menu.page;
+    if page == TAB_CONTROLS {
+        show_controls(s);
+        return;
+    }
+    if page == TAB_HUD {
+        show_hud(s);
+        return;
+    }
+    let list = on_page(s, page);
+    let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
+    let top = s.menu.top[page];
+    let mut rows = Vec::new();
+    rows.push(title_row(page));
+    let about_page = match page {
+        TAB_PICTURE => "Read in the title's code.",
+        _ => "Read by the title; their effect on this host is not known.",
+    };
+    rows.push(row(
+        Band::Plain,
+        vec![
+            span(1, about_page, Tone::Dim),
+            span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
+        ],
+    ));
+    rows.push(rule());
+    for slot in 0..VISIBLE {
+        let Some(&o) = list.get(top + slot) else {
+            rows.push(row(Band::Plain, Vec::new()));
+            continue;
+        };
+        let opt = &s.opts[o];
+        let selected = top + slot == at;
+        let label_tone = if selected { Tone::Heading } else { Tone::Text };
+        let mut spans = vec![span(LABEL_AT, setting_label(opt.def), label_tone)];
+        match (&opt.env, s.menu.edit.filter(|_| selected)) {
+            (Some((text, _)), _) => {
+                spans.push(span(VALUE_AT, text.clone(), Tone::Fixed));
+                spans.push(span(WHEN_AT, jaxe_core::i18n::text("menu.when.env"), Tone::Fixed));
+            }
+            (None, Some(e)) => {
+                spans.push(span(
+                    VALUE_AT,
+                    format!("< {} >", opt.display_text(pick(e))),
+                    Tone::Value,
+                ));
+                let (w, t) = when_text(opt.when(s.live));
+                spans.push(span(WHEN_AT, w, t));
+            }
+            (None, None) => {
+                spans.push(span(VALUE_AT, opt.display_text(opt.wanted), Tone::Value));
+                let (w, t) = when_text(opt.when(s.live));
+                spans.push(span(WHEN_AT, w, t));
+            }
+        }
+        rows.push(row(
+            if selected {
+                Band::Selected
+            } else {
+                Band::Plain
+            },
+            spans,
+        ));
+    }
+    rows.push(rule());
+    let selected = list.get(at).map(|&o| &s.opts[o]);
+    let mut about = selected.map_or_else(Vec::new, |o| wrap(setting_about(o.def), (COLUMNS - 2) as usize));
+    about.resize(ABOUT_ROWS, String::new());
+    for line in about.into_iter().take(ABOUT_ROWS) {
+        rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
+    }
+    let (effect, effect_tone, state_line) = match selected {
+        Some(o) => match (&o.env, o.def.env) {
+            (Some((text, _)), Some(var)) => (
+                jaxe_core::i18n::format("menu.effect.env", &[&var, text]),
+                Tone::Fixed,
+                String::new(),
+            ),
+            _ => {
+                let when = o.when(s.live);
+                let tone = if matches!(when, When::Now | When::Reset) {
+                    Tone::Now
+                } else {
+                    Tone::Later
+                };
+                let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
+                    format!(
+                        "{}  {}",
+                        jaxe_core::i18n::format("menu.status.this_run", &[&o.display_text(o.running)]),
+                        jaxe_core::i18n::text("menu.status.restart_hint")
+                    )
+                } else {
+                    super::ours_status(o.def.target)
+                };
+                (file::when_localized(when), tone, running)
+            }
+        },
+        None => (String::new(), Tone::Dim, String::new()),
+    };
+    let mut effect = wrap(&effect, (COLUMNS - 2) as usize);
+    effect.resize(EFFECT_ROWS, String::new());
+    for line in effect.into_iter().take(EFFECT_ROWS) {
+        rows.push(row(Band::Plain, vec![span(1, line, effect_tone)]));
+    }
+    let line = s.menu.note.clone().unwrap_or(state_line);
+    rows.push(row(Band::Plain, vec![span(1, line, Tone::Later)]));
+    if s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
+        let last = rows.len() - 1;
+        rows[last] = row(
+            Band::Plain,
+            vec![span(
+                1,
+                jaxe_core::i18n::text("menu.status.no_hooks"),
+                Tone::Fixed,
+            )],
+        );
+    }
+    rows.push(rule());
+    let hints = if s.menu.edit.is_some() {
+        jaxe_core::i18n::text("menu.hints.edit")
+    } else {
+        jaxe_core::i18n::text("menu.hints.browse")
+    };
+    rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
+    overlay::show(Panel {
+        columns: COLUMNS,
+        rows,
+    });
+}
+
+ static HUD_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+  pub(super) fn load_hud(settings: &std::path::Path) {
+    let path = settings.with_file_name("hud.ini");
+    let mut mask = perf::ALL_ITEMS;
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with(';') || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else { continue };
+            let Some(&(_, bit, _)) = perf::ITEMS.iter().find(|(k, _, _)| k.eq_ignore_ascii_case(key.trim())) else {
+                continue;
+            };
+            match value.trim().to_ascii_lowercase().as_str() {
+                "off" | "0" | "false" | "no" => mask &= !bit,
+                "on" | "1" | "true" | "yes" => mask |= bit,
+                _ => {}
+            }
+        }
+        println!("settings       F9 panel parts from {}", path.display());
+    }
+    perf::set_items(mask);
+    let _ = HUD_FILE.set(path);
+}
+
+ fn save_hud() -> Result<String, String> {
+    let Some(path) = HUD_FILE.get() else { return Err("hud.ini".to_owned()) };
+    let mask = perf::items();
+    let mut text = String::from("; ValProject: the parts of the F9 panel (F10 > HUD), on or off.\n");
+    for &(key, bit, _) in perf::ITEMS {
+        text.push_str(&format!("{key} = {}\n", if mask & bit != 0 { "on" } else { "off" }));
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    super::save(path, &text).map(|()| name).map_err(|e| e.to_string())
+}
+
+ fn hud_item_text(i: usize, what: &str) -> &'static str {
+    let key = perf::ITEMS[i].0;
+    jaxe_core::i18n::lookup(&format!("menu.hud.item.{key}.{what}")).unwrap_or(key)
+}
+
+fn on_off(on: bool) -> &'static str {
+    jaxe_core::i18n::text(if on { "menu.choice.on" } else { "menu.choice.off" })
+}
+
+ fn hud_note(name: &str, value: &str) -> String {
+    match save_hud() {
+        Ok(file) => jaxe_core::i18n::format("menu.hud.note.saved", &[&name, &value, &file]),
+        Err(why) => jaxe_core::i18n::format("menu.hud.note.not_saved", &[&name, &value, &why]),
+    }
+}
+
+fn act_on_hud(s: &mut State, act: u32) {
+    let rows = hud_rows();
+    let at = s.menu.cursor[TAB_HUD].min(rows.len() - 1);
+    let cur = rows[at];
+    s.menu.note = None;
+    if let Some(e) = s.menu.edit {
+        let n = HUD_MODES.len();
+        if act & (UP | LEFT) != 0 {
+            s.menu.edit = Some((e + n - 1) % n);
+        } else if act & (DOWN | RIGHT) != 0 {
+            s.menu.edit = Some((e + 1) % n);
+        } else if act & CONFIRM != 0 {
+            s.menu.edit = None;
+            let (state, key) = HUD_MODES[e % n];
+            perf::set_state(state);
+            let name = jaxe_core::i18n::text("menu.hud.mode.label");
+            s.menu.note = Some(jaxe_core::i18n::format("menu.hud.note.mode", &[&name, &jaxe_core::i18n::text(key)]));
+            println!("settings       menu: F9 panel -> state {state}");
+        } else if act & BACK != 0 {
+            s.menu.edit = None;
+        }
+        return;
+    }
+    if act & UP != 0 {
+        s.menu.cursor[TAB_HUD] = (at + rows.len() - 1) % rows.len();
+    } else if act & DOWN != 0 {
+        s.menu.cursor[TAB_HUD] = (at + 1) % rows.len();
+    } else if act & (LEFT | PREV_PAGE) != 0 {
+        s.menu.page = (TAB_HUD + PAGE_COUNT - 1) % PAGE_COUNT;
+    } else if act & (RIGHT | NEXT_PAGE) != 0 {
+        s.menu.page = (TAB_HUD + 1) % PAGE_COUNT;
+    } else if act & CONFIRM != 0 {
+        match cur {
+            HudRow::Mode => {
+                let now = perf::state();
+                s.menu.edit = Some(HUD_MODES.iter().position(|&(m, _)| m == now).unwrap_or(0));
+            }
+            HudRow::Item(i) => {
+                let bit = perf::ITEMS[i].1;
+                let mask = perf::items() ^ bit;
+                perf::set_items(mask);
+                let note = hud_note(hud_item_text(i, "label"), on_off(mask & bit != 0));
+                println!("settings       menu: F9 panel {} -> {}", perf::ITEMS[i].0, if mask & bit != 0 { "on" } else { "off" });
+                s.menu.note = Some(note);
+            }
+            HudRow::ShowAll => {
+                perf::set_items(perf::ALL_ITEMS);
+                let note = hud_note(jaxe_core::i18n::text("menu.hud.show_all.label"), on_off(true));
+                println!("settings       menu: F9 panel, every part on");
+                s.menu.note = Some(note);
+            }
+        }
+    } else if act & BACK != 0 {
+        close(s);
+        return;
+    }
+    keep_cursor_in_view(s);
+}
+
+fn show_hud(s: &State) {
+    let list = hud_rows();
+    let at = s.menu.cursor[TAB_HUD].min(list.len() - 1);
+    let top = s.menu.top[TAB_HUD];
+    let mask = perf::items();
+    let mut rows = vec![title_row(TAB_HUD)];
+    rows.push(row(
+        Band::Plain,
+        vec![
+            span(1, jaxe_core::i18n::text("menu.hud.about_page"), Tone::Dim),
+            span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
+        ],
+    ));
+    rows.push(rule());
+    for slot in 0..VISIBLE {
+        let Some(&item) = list.get(top + slot) else {
+            rows.push(row(Band::Plain, Vec::new()));
+            continue;
+        };
+        let selected = top + slot == at;
+        let label_tone = if selected { Tone::Heading } else { Tone::Text };
+        let mut spans = Vec::new();
+        match item {
+            HudRow::Mode => {
+                spans.push(span(LABEL_AT, jaxe_core::i18n::text("menu.hud.mode.label"), label_tone));
+                let now = perf::state();
+                let value = match s.menu.edit.filter(|_| selected) {
+                    Some(e) => format!("< {} >", jaxe_core::i18n::text(HUD_MODES[e % HUD_MODES.len()].1)),
+                    None => HUD_MODES
+                        .iter()
+                        .find(|&&(m, _)| m == now)
+                        .map_or_else(String::new, |&(_, key)| jaxe_core::i18n::text(key).to_owned()),
+                };
+                spans.push(span(VALUE_AT, value, Tone::Value));
+                spans.push(span(WHEN_AT, jaxe_core::i18n::text("menu.when.now"), Tone::Now));
+            }
+            HudRow::Item(i) => {
+                let (_, bit, full_only) = perf::ITEMS[i];
+                let shown = mask & bit != 0;
+                spans.push(span(LABEL_AT, hud_item_text(i, "label"), label_tone));
+                spans.push(span(VALUE_AT, on_off(shown), if shown { Tone::Value } else { Tone::Dim }));
+                let (where_key, tone) =
+                    if full_only { ("menu.hud.where.full", Tone::Later) } else { ("menu.hud.where.both", Tone::Now) };
+                spans.push(span(WHEN_AT, jaxe_core::i18n::text(where_key), tone));
+            }
+            HudRow::ShowAll => {
+                spans.push(span(LABEL_AT, jaxe_core::i18n::text("menu.hud.show_all.label"), label_tone));
+                let all = mask == perf::ALL_ITEMS;
+                spans.push(span(VALUE_AT, jaxe_core::i18n::text("menu.hud.show_all.value"), if all { Tone::Dim } else { Tone::Value }));
+            }
+        }
+        rows.push(row(if selected { Band::Selected } else { Band::Plain }, spans));
+    }
+    rows.push(rule());
+    let selected = list[at];
+    let about_text = match selected {
+        HudRow::Mode => jaxe_core::i18n::text("menu.hud.mode.about"),
+        HudRow::Item(i) => hud_item_text(i, "about"),
+        HudRow::ShowAll => jaxe_core::i18n::text("menu.hud.show_all.about"),
+    };
+    let mut about = wrap(about_text, (COLUMNS - 2) as usize);
+    about.resize(ABOUT_ROWS, String::new());
+    for line in about.into_iter().take(ABOUT_ROWS) {
+        rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
+    }
+    let effect_text = match selected {
+        HudRow::Mode => jaxe_core::i18n::text("menu.hud.mode.effect"),
+        _ => jaxe_core::i18n::text("menu.hud.effect"),
+    };
+    let mut effect = wrap(effect_text, (COLUMNS - 2) as usize);
+    effect.resize(EFFECT_ROWS, String::new());
+    for line in effect.into_iter().take(EFFECT_ROWS) {
+        rows.push(row(Band::Plain, vec![span(1, line, Tone::Now)]));
+    }
+    let status = s.menu.note.clone().unwrap_or_else(|| {
+        HUD_FILE.get().map_or_else(String::new, |p| jaxe_core::i18n::format("menu.hud.file", &[&p.display()]))
+    });
+    let max_status = (COLUMNS - 2) as usize;
+    let status = if jaxe_core::i18n::display_width(&status) > max_status {
+        let tail: Vec<char> = status.chars().rev().take(max_status.saturating_sub(3)).collect();
+        format!("...{}", tail.into_iter().rev().collect::<String>())
+    } else {
+        status
+    };
+    rows.push(row(Band::Plain, vec![span(1, status, Tone::Later)]));
+    rows.push(rule());
+    let hints = if s.menu.edit.is_some() {
+        jaxe_core::i18n::text("menu.hints.edit")
+    } else {
+        jaxe_core::i18n::text("menu.hud.hints")
+    };
+    rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
+    overlay::show(Panel { columns: COLUMNS, rows });
+}
+
+    fn restart_through_launcher() -> Result<(), String> {
+    let script = std::env::var_os("VALPROJECT_LAUNCHER_SCRIPT").map(std::path::PathBuf::from)
+        .or_else(||std::env::current_exe().ok().and_then(|p|p.parent()?.parent().map(|r|r.join("valproject.ps1"))))
+        .ok_or("not started by ValProject")?;
+    let root = script.parent().ok_or("no launcher directory")?;
+    if !script.is_file() {
+        return Err(format!("{} is not there", script.display()));
+    }
+    let quoted = script.display().to_string().replace('\'', "''");
+    let command = format!(
+        "Wait-Process -Id {} -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1; & '{quoted}' -NoGui",
+        std::process::id()
+    );
+    let mut start = std::process::Command::new("powershell.exe");
+    start.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", &command]);
+    start.current_dir(root);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        start.creation_flags(0x0800_0000 | 0x0000_0200);
+    }
+    start.spawn().map(|_| ()).map_err(|e| e.to_string())?;
+    tracing::info!(script = %script.display(), "menu: restart asked; the launcher starts the game again once this process is gone");
+    Ok(())
+}
